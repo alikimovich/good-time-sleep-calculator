@@ -15,6 +15,7 @@
 // `native.later` requests (app.ts):
 //   {op: "status"}
 //   {op: "set", hhmm: "07:15", timeZone: "Europe/Madrid", title: "Wake up", sound: "chime", now: <ms, agent only>}
+//   {op: "changeSound", title: "Wake up", stop: "Stop", sound: "pulse", now: <ms, agent only>}
 //   {op: "cancel"}
 // Each answers WakeAlarmSnapshot.json. A change says `changed("alarm")`.
 import Foundation
@@ -25,6 +26,9 @@ import SwiftUI
 #endif
 
 final class GoodTimeModule: ExactModule {
+    #if os(iOS)
+    @MainActor private lazy var music = AlarmMusic()
+    #endif
     private var controller: WakeAlarmController?
     private var watching: [Task<Void, Never>] = []
 
@@ -61,6 +65,11 @@ final class GoodTimeModule: ExactModule {
         if #available(iOS 26.0, *), watching.isEmpty {
             let changed = context.changed
             watching = [
+                Task { @MainActor in
+                    for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) {
+                        changed("alarm")
+                    }
+                },
                 Task { for await _ in AlarmManager.shared.alarmUpdates { changed("alarm") } },
                 Task { for await _ in AlarmManager.shared.authorizationUpdates { changed("alarm") } },
             ]
@@ -75,23 +84,69 @@ final class GoodTimeModule: ExactModule {
         let title = (request["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Wake up"
         let stop = (request["stop"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Stop"
         let sound = WakeAlarmSound.normalized(request["sound"] as? String)
+        let pickerTitle = request["pickerTitle"] as? String ?? ""
         let agentNow = (request["now"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
         Task { @MainActor in
             let controller = self.alarm()
+            var song: AlarmSong?
+            #if os(iOS)
+            if !self.context.agent, #available(iOS 26.0, *) {
+                switch op {
+                case "pickSong", "removeSong":
+                    let result: String
+                    if op == "removeSong" {
+                        self.music.selection = nil
+                        result = "changed"
+                    } else {
+                        result = await self.music.pick(title: pickerTitle)
+                    }
+                    self.music.prune(keeping: controller.store.record?.song)
+                    reply.send(["result": result])
+                    return
+                case "set", "changeSound":
+                    song = self.music.selection.flatMap(self.music.available)
+                default: break
+                }
+            }
+            #endif
             switch op {
             case "status":
-                reply.send(controller.status().json)
-            case "set":
+                var json: [String: Any]
+                #if os(iOS)
+                if !self.context.agent, #available(iOS 26.0, *) {
+                    let snapshot = await controller.checkedStatus(now: Date(), title: title, stop: stop) {
+                        self.music.available($0) != nil
+                    }
+                    json = snapshot.json
+                    json["song"] = self.music.selection?.title ?? ""
+                } else {
+                    json = controller.status().json
+                }
+                #else
+                json = controller.status().json
+                #endif
+                reply.send(json)
+            case "pickSong", "removeSong":
+                reply.send(["result": "failed"])
+            case "set", "changeSound":
                 // The session's clock under the agent, so a drive repeats; the device's otherwise.
                 let now = self.context.agent ? (agentNow ?? Date()) : Date()
-                let snapshot = await controller.set(hhmm, timeZone: zone, now: now, title: title, stop: stop, sound: sound)
+                let snapshot: WakeAlarmSnapshot
+                if op == "changeSound" {
+                    snapshot = await controller.changeSound(now: now, title: title, stop: stop, sound: sound, song: song)
+                } else {
+                    snapshot = await controller.set(hhmm, timeZone: zone, now: now, title: title, stop: stop, sound: sound, song: song)
+                }
+                #if os(iOS)
+                if !self.context.agent { self.music.prune(keeping: snapshot.record?.song) }
+                #endif
                 reply.send(snapshot.json)
                 self.context.changed("alarm")
             case "cancel":
                 reply.send(controller.cancel().json)
                 self.context.changed("alarm")
             default:
-                reply.fail("GoodTimeModule answers status, set and cancel")
+                reply.fail("Unknown alarm operation")
             }
         }
     }
@@ -126,11 +181,11 @@ final class AlarmKitWakeAlarmBackend: WakeAlarmBackend {
         return auth
     }
 
-    func schedule(id: UUID, at: Date, title: String, stop: String, sound: String) async throws -> WakeAlarmScheduled {
+    func schedule(id: UUID, at: Date, title: String, stop: String, sound: String, song: AlarmSong?) async throws -> WakeAlarmScheduled {
         // A tone is given by its name in Library/Sounds; one that is not there rings the default.
         let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
         let installed = library.flatMap { WakeAlarmSound.install(sound, bundleRoot: Bundle.main.bundleURL, library: $0) }
-        let alertSound: AlertConfiguration.AlertSound = installed.map { .named($0) } ?? .default
+        let alertSound: AlertConfiguration.AlertSound = (song?.filename ?? installed).map { .named($0) } ?? .default
         let given = installed == nil ? WakeAlarmSound.systemDefault : WakeAlarmSound.normalized(sound)
         let text = LocalizedStringResource(String.LocalizationValue(title))
         let alert: AlarmPresentation.Alert
@@ -144,8 +199,8 @@ final class AlarmKitWakeAlarmBackend: WakeAlarmBackend {
         let configuration = AlarmManager.AlarmConfiguration<GoodTimeAlarmMetadata>.alarm(schedule: .fixed(at), attributes: attributes, sound: alertSound)
         do {
             let alarm = try await manager.schedule(id: id, configuration: configuration)
-            if case .fixed(let date)? = alarm.schedule { return WakeAlarmScheduled(at: date, sound: given) }
-            return WakeAlarmScheduled(at: at, sound: given)
+            if case .fixed(let date)? = alarm.schedule { return WakeAlarmScheduled(at: date, sound: given, song: song) }
+            return WakeAlarmScheduled(at: at, sound: given, song: song)
         } catch {
             if manager.authorizationState != .authorized { throw WakeAlarmBackendError.notAuthorized }
             throw WakeAlarmBackendError.failed(String(describing: error))
@@ -157,6 +212,16 @@ final class AlarmKitWakeAlarmBackend: WakeAlarmBackend {
         guard let alarm = listed.first(where: { $0.id == id }) else { return .absent }
         if case .fixed(let date)? = alarm.schedule { return .present(date) }
         return .unknown
+    }
+
+    func isScheduled(id: UUID, at: Date) -> Bool {
+        guard let alarm = (try? manager.alarms)?.first(where: { $0.id == id }),
+              alarm.state == .scheduled, case .fixed(let date)? = alarm.schedule else { return false }
+        return date == at && date > Date()
+    }
+
+    func cancelScheduled(id: UUID, at: Date) -> Bool {
+        cancelForReplacement(id: id, at: at) { try manager.cancel(id: id) }
     }
 
     func cancel(id: UUID) -> Bool {

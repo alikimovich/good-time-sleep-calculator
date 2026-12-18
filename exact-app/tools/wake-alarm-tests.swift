@@ -1,5 +1,6 @@
 // Tests of modules/apple/WakeAlarmCore.swift: the date, the permission and the one alarm.
 // Run: bun tools/wake-alarm-tests.mjs (compiles this file with the core for the Mac and runs it).
+import AVFoundation
 import Foundation
 
 var failures = 0
@@ -213,6 +214,146 @@ let utc = tz("UTC")
         let c = WakeAlarmController(backend: f, store: MemoryWakeAlarmStore())
         let s = await c.set("08:00", timeZone: utc, now: now, title: "Wake up", sound: "sunrise")
         check(s.record?.soundID == "default" && s.error == "", "a tone that is not there rings the default, and says so")
+    }
+    do {
+        let f = FixtureWakeAlarmBackend(auth: .authorized)
+        let c = WakeAlarmController(backend: f, store: MemoryWakeAlarmStore())
+        let asset = URL(string: "ipod-library://item/item.m4a?id=1")
+        check(AlarmSong.playable(assetURL: asset, hasProtectedAsset: false, isCloudItem: false), "local song with URL")
+        check(!AlarmSong.playable(assetURL: asset, hasProtectedAsset: true, isCloudItem: false), "hide protected downloads")
+        check(!AlarmSong.playable(assetURL: asset, hasProtectedAsset: false, isCloudItem: true), "hide cloud songs even with URL")
+        check(!AlarmSong.playable(assetURL: nil, hasProtectedAsset: false, isCloudItem: false), "hide missing asset")
+        let local = AlarmSong(id: UInt64.max, title: "Intro")
+        let other = AlarmSong(id: 2, title: "Other")
+        check(local.available(hasItem: true, hasClip: true) == local, "local song and clip available")
+        check(local.available(hasItem: false, hasClip: true) == nil, "no library access or deleted song falls back")
+        check(local.available(hasItem: true, hasClip: false) == nil, "missing clip falls back")
+        func set(_ song: AlarmSong?) async -> WakeAlarmSnapshot {
+            await c.set("08:00", timeZone: utc, now: now, title: "Wake up", sound: "pulse", song: song)
+        }
+        let first = await set(local)
+        let again = await set(local)
+        check(first.json["scheduledSong"] as? String == local.title && first.record?.id == again.record?.id, "clip set once")
+        let replacement = await set(other)
+        check(replacement.record?.song == other && replacement.record?.soundID == "pulse" && f.scheduleCount == 2,
+              "changing song replaces the same time and tone, keeps fallback")
+        let removed = await c.checkedStatus(now: now, title: "Wake up", stop: "Stop") {
+            $0.available(hasItem: false, hasClip: true) != nil
+        }
+        check(removed.record?.at == replacement.record?.at && f.alarms.count == 1, "fallback keeps the exact alarm instant")
+        check(removed.record?.song == nil && removed.record?.soundID == "pulse" && f.scheduleCount == 3,
+              "a removed song restores the chosen tone")
+        f.failNext = true
+        let retry = await set(local)
+        check(retry.error.isEmpty && retry.record?.soundID == "pulse" && retry.record?.song == nil &&
+              f.alarms.count == 1 && f.scheduleCount == 5, "rejected clip retries just the tone")
+        let restored = await set(local)
+        let ringing = await c.checkedStatus(now: restored.record!.at, title: "Wake up", stop: "Stop") { _ in false }
+        check(ringing.record == restored.record, "do not replace a ringing alarm")
+        f.failNext = true
+        let failed = await c.checkedStatus(now: now, title: "Wake up", stop: "Stop") { _ in false }
+        check(failed.record == restored.record && f.alarms.count == 1, "failed fallback preserves the existing alarm")
+    }
+    do {
+        let f = FixtureWakeAlarmBackend(auth: .authorized)
+        let store = MemoryWakeAlarmStore()
+        let c = WakeAlarmController(backend: f, store: store)
+        let initial = await c.set("08:00", timeZone: utc, now: now, title: "Wake up", sound: "pulse")
+        let original = initial.record!
+        f.unreadableAfterCancelling = original.id
+        let song = AlarmSong(id: 1, title: "Morning")
+        let result = await c.changeSound(now: now, title: "Wake up", stop: "Stop", sound: "pulse", song: song)
+        check(f.unreadable && result.error.isEmpty && result.record.map { replacement in
+            replacement.id != original.id && replacement.song == song && replacement.at == original.at &&
+            store.record == replacement && f.alarms == [replacement.id: original.at]
+        } == true, "successful cancellation followed by unreadable alarm list keeps replacement")
+    }
+    do {
+        let f = FixtureWakeAlarmBackend(auth: .authorized)
+        let id = UUID()
+        let at = now.addingTimeInterval(3600)
+        f.alarms[id] = at
+        f.stuck.insert(id)
+        check(!f.cancelScheduled(id: id, at: at), "a thrown cancellation with the original still scheduled fails")
+        check(!f.cancelForReplacement(id: id, at: at) {
+            f.unreadable = true
+            throw WakeAlarmBackendError.failed("fixture")
+        }, "a thrown cancellation with an unreadable list fails")
+        f.unreadable = false
+        check(f.cancelForReplacement(id: id, at: at) {
+            f.alarms[id] = nil
+            throw WakeAlarmBackendError.failed("fixture")
+        }, "a thrown cancellation succeeds on confirmed absence")
+    }
+    do {
+        let f = FixtureWakeAlarmBackend(auth: .authorized)
+        let c = WakeAlarmController(backend: f, store: MemoryWakeAlarmStore())
+        let song = AlarmSong(id: 1, title: "Morning")
+        let initial = await c.set("08:00", timeZone: utc, now: now, title: "Wake up", sound: "pulse")
+        let instant = initial.record!.at
+        func edit(_ selection: AlarmSong?, at date: Date) async -> WakeAlarmSnapshot {
+            await c.changeSound(now: date, title: "Wake up", stop: "Stop", sound: "pulse", song: selection)
+        }
+        let travelZone = TimeZone(secondsFromGMT: 3 * 3600)!
+        check(WakeAlarmPlan.next("08:00", after: now, timeZone: travelZone) != instant, "travel changes the next wall time")
+        let picked = await edit(song, at: now)
+        check(picked.record?.at == instant && picked.record?.song == song, "picking a song keeps the fixed date")
+        let cleared = await edit(nil, at: now)
+        let original = cleared.record!
+        check(original.at == instant && original.song == nil && original.soundID == "pulse" &&
+              f.alarms == [original.id: instant], "removing a song keeps the fixed date and fallback")
+        let count = f.scheduleCount
+        _ = await edit(song, at: instant)
+        f.unreadable = true
+        _ = await edit(song, at: now)
+        f.unreadable = false
+        f.ringing.insert(original.id)
+        _ = await edit(song, at: now)
+        check(f.scheduleCount == count && !f.cancelled.contains(original.id), "due, unconfirmed and ringing alarms stay untouched")
+        f.ringing.remove(original.id)
+        f.duringSchedule = { f.ringing.insert(original.id) }
+        let raced = await edit(song, at: now)
+        f.duringSchedule = nil
+        check(raced.record == original && !f.cancelled.contains(original.id) && f.alarms == [original.id: instant],
+              "ring during sound change rolls back only the replacement")
+        f.alarms[original.id] = nil
+        let gone = await edit(song, at: now)
+        check(gone.record == nil && f.alarms.isEmpty, "a song change cannot resurrect a dismissed alarm")
+    }
+    // Exercise the native decoder with a real bundled tone, without a personal library.
+    do {
+        let root = URL(fileURLWithPath: CommandLine.arguments[1])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("alarm-\(UUID()).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            try AlarmClip.convert(root.appendingPathComponent("assets/sounds/alarm-chime.wav"), to: url)
+            let clip = try AVAudioFile(forReading: url)
+            check(clip.length > 0 && Double(clip.length) / clip.fileFormat.sampleRate < 30, "readable short alarm clip")
+            let source = url.deletingPathExtension().appendingPathExtension("source.wav")
+            defer { try? FileManager.default.removeItem(at: source) }
+            let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
+            let audio = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44100 * 32)!
+            audio.frameLength = audio.frameCapacity
+            func writeSource() throws {
+                var settings = format.settings
+                settings[AVLinearPCMIsNonInterleaved] = false
+                let file = try AVAudioFile(forWriting: source, settings: settings)
+                try file.write(from: audio)
+            }
+            try writeSource()
+            do {
+                try AlarmClip.convert(source, to: url)
+                check(false, "silent intro was accepted")
+            } catch {
+                let previous = try AVAudioFile(forReading: url)
+                check(previous.length == clip.length, "silent intro rejected without replacing the prior clip")
+            }
+            for i in 0..<44100 { audio.floatChannelData![1][i] = 0.5 * sin(Float(i) * 0.1) }
+            try writeSource()
+            try AlarmClip.convert(source, to: url)
+            let bounded = try AVAudioFile(forReading: url)
+            check(bounded.length == 25 * 44100, "long stereo song clipped at 25 seconds")
+        } catch { check(false, "clip export failed: \(error)") }
     }
     // A record from before sounds decodes, as the default.
     do {

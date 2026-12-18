@@ -13,7 +13,10 @@ EXACT_PIN="$(tr -d '[:space:]' <"$ROOT/exact.pin")"
 # worktree location.
 export EXACT="$EXACT_DIR"
 
-# The iOS build's Cargo target, shared by every worktree so only the first iOS build on this Mac is cold.
+# Exact binds a native Cargo target to one app path. Keep linked worktrees isolated.
+if [[ -f "$ROOT/.git" ]]; then
+  GOOD_TIME_IOS_TARGET="${GOOD_TIME_IOS_TARGET:-$APP_DIR/target/native-check}"
+fi
 IOS_TARGET_DIR="${GOOD_TIME_IOS_TARGET:-$HOME/.cache/good-time/exact-target}"
 
 # Bun 1.4.2, installed beside the default Bun (~/.bun stays as it is). Exact's package.json pins it.

@@ -4,9 +4,7 @@
 #   scripts/check            # web, macOS and iOS Simulator
 #   scripts/check --web      # web only (about 15 s once the toolchain is built)
 # This is the Forge `check` command for the good-time project. It installs nothing: run scripts/setup first.
-# iOS uses its own simulator, "Good Time Check" (created and booted on first use), and a Cargo target shared by
-# every worktree ($IOS_TARGET_DIR), so only the first iOS build on this Mac is cold (about 13 minutes);
-# later ones take a minute or two. macOS builds into the same target (its first build about 5 minutes).
+# iOS uses "Good Time Check". Both Apple hosts reuse the target for this checkout.
 # GOOD_TIME_CHECK_IOS=0 skips iOS, GOOD_TIME_CHECK_MACOS=0 skips macOS; --web skips both.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

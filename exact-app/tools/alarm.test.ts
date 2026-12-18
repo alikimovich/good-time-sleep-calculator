@@ -81,15 +81,31 @@ describe('sound', () => {
     expect(old.sound).toBe('default');
     expect(alarmView(UNSUPPORTED, 'en-US', 'UTC').sound).toBe('');
   });
+  test('music preferences and the scheduled melody are independent', () => {
+    const reply = { available: true, scheduled: true, at, song: 'Library', sound: 'pulse' };
+    const fallback = alarmView(reply, 'en', 'UTC');
+    expect(fallback.song).toBe('Library');
+    expect(fallback.scheduledSong).toBe('');
+    expect(fallback.sound).toBe('pulse');
+    const previous = alarmView({ ...reply, scheduledSong: 'Intro' }, 'en', 'UTC');
+    expect(previous.scheduledSong).toBe('Intro');
+    expect(previous.song).toBe('Library');
+    const cleared = alarmView({ ...reply, at: 0, scheduledSong: 'Old' }, 'en', 'UTC');
+    expect(cleared.scheduledSong).toBe('');
+    expect(cleared.song).toBe('Library');
+  });
   test('setWakeAlarm passes the chosen sound, and a safe one', async () => {
     const { answer } = await import('../app.ts');
     const sent: Record<string, unknown>[] = [];
     const native = { available: true, later: async (r: Record<string, unknown>) => { sent.push(r); return { available: true, auth: 'authorized', scheduled: true, at, hhmm: '08:00', error: '', sound: r.sound }; } };
     const call = answer as unknown as (s: string, a: unknown[], st: unknown, sg: unknown, n: unknown) => Promise<{ sound: string }>;
     const v = await call('setWakeAlarm', ['08:00', 'UTC', 'Wake up', 'Stop', at, 'en-US', 'pulse'], null, null, native);
+    expect(sent[0]).not.toHaveProperty('play');
     expect(sent[0].sound).toBe('pulse');
     expect(v.sound).toBe('pulse');
     await call('setWakeAlarm', ['08:00', 'UTC', 'Wake up', 'Stop', at, 'en-US', 'nope'], null, null, native);
     expect(sent[1].sound).toBe('default');
+    await call('changeWakeSound', ['Wake up', 'Stop', at, 'en-US', 'Asia/Tokyo', 'chime'], null, null, native);
+    expect(sent[2]).toEqual({ op: 'changeSound', title: 'Wake up', stop: 'Stop', now: at, sound: 'chime' });
   });
 });

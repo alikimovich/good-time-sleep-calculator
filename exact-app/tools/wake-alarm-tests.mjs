@@ -12,7 +12,7 @@ try {
   // Top-level code compiles only as main.swift.
   copyFileSync(resolve(here, 'tools/wake-alarm-tests.swift'), join(dir, 'main.swift'));
   const build = spawnSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(dir, 'cache'),
-    resolve(here, 'modules/apple/WakeAlarmCore.swift'), join(dir, 'main.swift'), '-o', out], { stdio: 'inherit' });
+    resolve(here, 'modules/apple/WakeAlarmCore.swift'), resolve(here, 'modules/apple/AlarmClip.swift'), join(dir, 'main.swift'), '-o', out], { stdio: 'inherit' });
   if (build.status !== 0) process.exit(build.status ?? 1);
   const run = spawnSync(out, [here], { stdio: 'inherit' });
   process.exitCode = run.status ?? 1;
