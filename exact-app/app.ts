@@ -116,10 +116,7 @@ export interface AlarmReply {
   /** The sound the scheduled alarm rings with (an `ALARM_SOUNDS` id): what the system was given. */
   sound?: string;
   song?: string;
-  clip?: boolean;
   scheduledSong?: string;
-  scheduledClip?: boolean;
-  playing?: boolean;
   result?: string;
 }
 
@@ -157,10 +154,7 @@ export function alarmView(reply: Partial<AlarmReply> | null | undefined, locale:
     error: String(r.error ?? ''),
     showError: alarmErrorShown(String(r.error ?? ''), String(r.auth)),
     song: r.song ?? '',
-    clip: Boolean(r.song && r.clip),
     scheduledSong: scheduled ? r.scheduledSong ?? '' : '',
-    scheduledClip: Boolean(scheduled && r.scheduledSong && r.scheduledClip),
-    playing: Boolean(r.playing),
     sound: scheduled ? alarmSound(r.sound) : '',
   };
 }
@@ -186,17 +180,17 @@ const sources: Sources = {
       bed: rows(bedTimes(wakeAt, fallAsleep, cycleLength), locale, timeZone),
     };
   },
-  wakeAlarm: async ([locale, timeZone], _store, _storage, native) => {
+  wakeAlarm: async ([locale, timeZone, title, stop], _store, _storage, native) => {
     native?.watch('alarm');
-    return alarmView(await ask(native, { op: 'status' }), locale, timeZone);
+    return alarmView(await ask(native, { op: 'status', title, stop }), locale, timeZone);
   },
-  alarmMusic: async ([op], _store, _storage, native) => {
-    if (!['pickSong', 'removeSong', 'stopMusic'].includes(op)) return { result: 'failed' };
-    const reply = await ask(native, { op });
+  alarmMusic: async ([op, pickerTitle], _store, _storage, native) => {
+    if (!['pickSong', 'removeSong'].includes(op)) return { result: 'failed' };
+    const reply = await ask(native, { op, pickerTitle });
     return { result: reply.result ?? 'failed' };
   },
-  setWakeAlarm: async ([hhmm, timeZone, title, stop, now, locale, sound, play], _store, _storage, native) =>
-    alarmView(await ask(native, { op: 'set', hhmm, timeZone, title, stop, now, play, sound: alarmSound(sound) }), locale, timeZone),
+  setWakeAlarm: async ([hhmm, timeZone, title, stop, now, locale, sound], _store, _storage, native) =>
+    alarmView(await ask(native, { op: 'set', hhmm, timeZone, title, stop, now, sound: alarmSound(sound) }), locale, timeZone),
   cancelWakeAlarm: async ([locale, timeZone], _store, _storage, native) =>
     alarmView(await ask(native, { op: 'cancel' }), locale, timeZone),
 };

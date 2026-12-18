@@ -45,9 +45,9 @@ GPU canvases). Without it they fall back to Core Image and Core Graphics, which 
 | `scripts/perf` | The performance comparison of the SwiftUI app and the Exact app on an iOS Simulator (`Good Time Perf`, created on first use): first frame, frame times during a scripted journey, memory, size. Writes `perf/results/<date>-simulator.json`. Method and results: [docs/performance.md](docs/performance.md). | ~8 min warm |
 | `scripts/check` | **The Forge check command.** Doctor, `git diff --check`, compiles `app.contract`, type-checks `app.ts` and the unit tests with Exact's pinned `tsc` and build options (`bun tools/typecheck.mjs`), runs the math's unit tests (`bun test tools/`), then builds the app and runs its Contract tests on the web (headless Chromium), on macOS, and on the iOS Simulator `Good Time Check` (created on first use). `--web` skips both native hosts; `GOOD_TIME_CHECK_IOS=0` or `GOOD_TIME_CHECK_MACOS=0` skips one. | ~2 min warm; see Check timings |
 
-The iOS step builds into a Cargo target shared by every worktree, `~/.cache/good-time/exact-target`
-(`GOOD_TIME_IOS_TARGET` overrides). Only the first iOS build on a Mac is cold. A fresh Forge worktree reuses the
-compiled dependencies and rebuilds only the app's own crates.
+Exact binds the native Cargo target to the app path. Both Apple hosts reuse `exact-app/target/native-check`
+in linked worktrees and `~/.cache/good-time/exact-target` in the main checkout (`GOOD_TIME_IOS_TARGET`
+overrides). Allow for a cold build in a new worktree.
 
 ## Build, run and test the Exact app
 
@@ -61,8 +61,8 @@ bun exact.mjs web                  # the dev loop at http://127.0.0.1:8765/, reb
 bun exact.mjs test web             # Contract tests on the web
 bun test tools/                    # unit tests of app.ts's sleep-cycle math
 bun tools/typecheck.mjs            # tsc on app.ts and tools/*.test.ts, Exact's strict build options
-CARGO_TARGET_DIR=~/.cache/good-time/exact-target bun exact.mjs test macos   # Contract tests on macOS
-EXACT_SIM="Good Time Check" bun exact.mjs test ios   # Contract tests on the iOS Simulator
+CARGO_TARGET_DIR="$PWD/target/native-check" bun exact.mjs test macos   # Contract tests on macOS
+CARGO_TARGET_DIR="$PWD/target/native-check" EXACT_SIM="Good Time Check" bun exact.mjs test ios   # Contract tests on the iOS Simulator
 bun exact.mjs verify               # tests, plus checks light/dark, two widths, the largest text size
 bun exact.mjs ios --run            # launch on a simulator for a person to watch
 bun exact.mjs ios --release        # the build that ships (Exact has no TestFlight upload; that is ours)

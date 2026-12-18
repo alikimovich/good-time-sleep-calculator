@@ -1,32 +1,75 @@
 #if os(iOS)
-import AlarmKit
-import AppIntents
 import MediaPlayer
+import SwiftUI
 import UIKit
 
-@MainActor
-final class AlarmMusic: NSObject, @preconcurrency MPMediaPickerControllerDelegate, UIAdaptivePresentationControllerDelegate {
-    static let playbackChanged = Notification.Name("goodtime.songPlayback")
-    static private(set) var playing = false
-    static private var observer: NSObjectProtocol?
+private struct LibrarySong: Identifiable, Sendable {
+    let song: AlarmSong
+    let artist: String
+    let url: URL
+    var id: UInt64 { song.id }
 
-    static func play(_ player: MPMusicPlayerController) {
-        if observer == nil {
-            player.beginGeneratingPlaybackNotifications()
-            observer = NotificationCenter.default.addObserver(forName: .MPMusicPlayerControllerPlaybackStateDidChange,
-                                                               object: player, queue: .main) { _ in
-                Task { @MainActor in
-                    playing = MPMusicPlayerController.applicationQueuePlayer.playbackState == .playing
-                    NotificationCenter.default.post(name: playbackChanged, object: nil)
+    init?(_ item: MPMediaItem) {
+        let asset = item.assetURL
+        guard AlarmSong.playable(assetURL: asset, hasProtectedAsset: item.hasProtectedAsset,
+                                 isCloudItem: item.isCloudItem),
+              let asset, item.persistentID != 0, let title = item.title, !title.isEmpty else { return nil }
+        song = AlarmSong(id: item.persistentID, title: title)
+        artist = item.artist ?? ""
+        url = asset
+    }
+
+    static func find(_ id: UInt64) -> LibrarySong? {
+        guard MPMediaLibrary.authorizationStatus() == .authorized else { return nil }
+        let query = MPMediaQuery.songs()
+        query.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: id), forProperty: MPMediaItemPropertyPersistentID))
+        return query.items?.first.flatMap(LibrarySong.init)
+    }
+}
+
+@available(iOS 26.0, *)
+private struct SongList: View {
+    let title: String
+    let songs: [LibrarySong]
+    let choose: (LibrarySong?) -> Void
+    @State private var search = ""
+
+    private var results: [LibrarySong] {
+        search.isEmpty ? songs : songs.filter {
+            $0.song.title.localizedStandardContains(search) || $0.artist.localizedStandardContains(search)
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(results) { entry in
+                Button {
+                    choose(entry)
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(verbatim: entry.song.title)
+                        if !entry.artist.isEmpty {
+                            Text(verbatim: entry.artist).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                }
+            }
+            .searchable(text: $search)
+            .navigationTitle(title)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(role: .cancel) { choose(nil) }
                 }
             }
         }
-        player.repeatMode = .none
-        player.play()
     }
+}
 
+@MainActor
+final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
     private let key = "goodtime.alarmSong"
-    private var pending: CheckedContinuation<MPMediaItem?, Never>?
+    private var pending: CheckedContinuation<LibrarySong?, Never>?
     private static var sounds: URL { URL.libraryDirectory.appending(path: "Sounds") }
 
     var selection: AlarmSong? {
@@ -34,16 +77,8 @@ final class AlarmMusic: NSObject, @preconcurrency MPMediaPickerControllerDelegat
         set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: key) }
     }
 
-    static func item(_ id: UInt64) -> MPMediaItem? {
-        guard MPMediaLibrary.authorizationStatus() == .authorized else { return nil }
-        let query = MPMediaQuery.songs()
-        query.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: id), forProperty: MPMediaItemPropertyPersistentID))
-        return query.items?.first
-    }
-
-    var available: AlarmSong? {
-        guard let song = selection else { return nil }
-        return song.available(hasItem: Self.item(song.id) != nil,
+    func available(_ song: AlarmSong) -> AlarmSong? {
+        return song.available(hasItem: LibrarySong.find(song.id) != nil,
                               hasClip: FileManager.default.isReadableFile(atPath: Self.sounds.appending(path: song.filename).path))
     }
 
@@ -58,76 +93,42 @@ final class AlarmMusic: NSObject, @preconcurrency MPMediaPickerControllerDelegat
     }
 
     @available(iOS 26.0, *)
-    func pick() async -> String {
+    func pick(title: String) async -> String {
         guard Bundle.main.object(forInfoDictionaryKey: "NSAppleMusicUsageDescription") != nil,
               pending == nil else { return "failed" }
         guard await MPMediaLibrary.requestAuthorization() == .authorized else { return "denied" }
+        // Keep the potentially large query and all MediaPlayer objects off the UI thread.
+        let songs = await Task.detached(priority: .userInitiated) {
+            (MPMediaQuery.songs().items ?? []).compactMap(LibrarySong.init)
+        }.value
+        guard !songs.isEmpty else { return "empty" }
         guard var presenter = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive })?.keyWindow?.rootViewController else { return "failed" }
         while let next = presenter.presentedViewController { presenter = next }
-        let picker = MPMediaPickerController(mediaTypes: .music)
-        picker.showsCloudItems = true
-        picker.allowsPickingMultipleItems = false
-        picker.delegate = self
+        let picker = UIHostingController(rootView: SongList(title: title, songs: songs) { [weak self, weak presenter] item in
+            presenter?.dismiss(animated: true)
+            self?.finish(item)
+        })
         picker.presentationController?.delegate = self
         guard let item = await withCheckedContinuation({ continuation in
             pending = continuation
             presenter.present(picker, animated: true)
         }) else { return "cancelled" }
-        guard item.persistentID != 0, let title = item.title, !title.isEmpty else { return "failed" }
-        let song = AlarmSong(id: item.persistentID, title: title, clip: true)
-        if !item.hasProtectedAsset, let url = item.assetURL,
-           (try? await AlarmClip.write(from: url, to: Self.sounds.appending(path: song.filename))) != nil {
-            selection = song
-        } else {
-            selection = AlarmSong(id: song.id, title: title, clip: false)
+        guard let current = LibrarySong.find(item.id) else { return "failed" }
+        do {
+            try await AlarmClip.write(from: current.url, to: Self.sounds.appending(path: current.song.filename))
+            selection = current.song
+            return "changed"
+        } catch {
+            return "failed"
         }
-        return "changed"
     }
 
-    private func finish(_ item: MPMediaItem?) {
+    private func finish(_ item: LibrarySong?) {
         pending?.resume(returning: item)
         pending = nil
     }
-    func mediaPicker(_ mediaPicker: MPMediaPickerController, didPickMediaItems items: MPMediaItemCollection) {
-        mediaPicker.dismiss(animated: true)
-        finish(items.items.first)
-    }
-    func mediaPickerDidCancel(_ mediaPicker: MPMediaPickerController) {
-        mediaPicker.dismiss(animated: true)
-        finish(nil)
-    }
+
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finish(nil) }
-}
-
-/// This action belongs to the scheduled alarm, even if a later settings change failed.
-/// Stop remains the normal system action and never launches a player.
-@available(iOS 26.0, *)
-struct PlayAlarmSong: LiveActivityIntent {
-    static var title: LocalizedStringResource = "Play Song"
-    static var isDiscoverable: Bool = false
-    static var supportedModes: IntentModes { .foreground }
-    @Parameter(title: "Library ID") var libraryID: String
-    @Parameter(title: "Alarm ID") var alarmID: String
-
-    init() {}
-    init(song: AlarmSong, alarm: UUID) {
-        libraryID = String(song.id)
-        alarmID = alarm.uuidString
-    }
-
-    @MainActor
-    func perform() async throws -> some IntentResult {
-        guard let id = UInt64(libraryID), let item = AlarmMusic.item(id),
-              let alarm = UUID(uuidString: alarmID) else { return .result() }
-        // App-local playback leaves the Music app's queue alone. Prepare before
-        // stopping the tone so unavailable streams don't preempt a ringing alarm.
-        let player = MPMusicPlayerController.applicationQueuePlayer
-        player.setQueue(with: MPMediaItemCollection(items: [item]))
-        try await player.prepareToPlay()
-        try? AlarmManager.shared.stop(id: alarm)
-        AlarmMusic.play(player)
-        return .result()
-    }
 }
 #endif

@@ -218,26 +218,41 @@ let utc = tz("UTC")
     do {
         let f = FixtureWakeAlarmBackend(auth: .authorized)
         let c = WakeAlarmController(backend: f, store: MemoryWakeAlarmStore())
-        let local = AlarmSong(id: UInt64.max, title: "Intro", clip: true)
-        let cloud = AlarmSong(id: 2, title: "Cloud", clip: false)
+        let asset = URL(string: "ipod-library://item/item.m4a?id=1")
+        check(AlarmSong.playable(assetURL: asset, hasProtectedAsset: false, isCloudItem: false), "local song with URL")
+        check(!AlarmSong.playable(assetURL: asset, hasProtectedAsset: true, isCloudItem: false), "hide protected downloads")
+        check(!AlarmSong.playable(assetURL: asset, hasProtectedAsset: false, isCloudItem: true), "hide cloud songs even with URL")
+        check(!AlarmSong.playable(assetURL: nil, hasProtectedAsset: false, isCloudItem: false), "hide missing asset")
+        let local = AlarmSong(id: UInt64.max, title: "Intro")
+        let other = AlarmSong(id: 2, title: "Other")
+        check(local.available(hasItem: true, hasClip: true) == local, "local song and clip available")
         check(local.available(hasItem: false, hasClip: true) == nil, "no library access or deleted song falls back")
         check(local.available(hasItem: true, hasClip: false) == nil, "missing clip falls back")
-        check(cloud.available(hasItem: true, hasClip: false) == cloud, "protected music needs no local file")
         func set(_ song: AlarmSong?) async -> WakeAlarmSnapshot {
             await c.set("08:00", timeZone: utc, now: now, title: "Wake up", sound: "pulse", song: song)
         }
         let first = await set(local)
         let again = await set(local)
-        check(first.json["scheduledClip"] as? Bool == true && first.record?.id == again.record?.id, "clip set once")
-        let stream = await set(cloud)
-        check(stream.record?.song == cloud && stream.record?.soundID == "pulse" && f.scheduleCount == 2,
+        check(first.json["scheduledSong"] as? String == local.title && first.record?.id == again.record?.id, "clip set once")
+        let replacement = await set(other)
+        check(replacement.record?.song == other && replacement.record?.soundID == "pulse" && f.scheduleCount == 2,
               "changing song replaces the same time and tone, keeps fallback")
-        let removed = await set(nil)
-        check(removed.record?.song == nil && f.scheduleCount == 3, "removing song restores the tone")
+        let removed = await c.checkedStatus(now: now, title: "Wake up", stop: "Stop") {
+            $0.available(hasItem: false, hasClip: true) != nil
+        }
+        check(removed.record?.at == replacement.record?.at && f.alarms.count == 1, "fallback keeps the exact alarm instant")
+        check(removed.record?.song == nil && removed.record?.soundID == "pulse" && f.scheduleCount == 3,
+              "a removed song restores the chosen tone")
         f.failNext = true
         let retry = await set(local)
         check(retry.error.isEmpty && retry.record?.soundID == "pulse" && retry.record?.song == nil &&
               f.alarms.count == 1 && f.scheduleCount == 5, "rejected clip retries just the tone")
+        let restored = await set(local)
+        let ringing = await c.checkedStatus(now: restored.record!.at, title: "Wake up", stop: "Stop") { _ in false }
+        check(ringing.record == restored.record, "do not replace a ringing alarm")
+        f.failNext = true
+        let failed = await c.checkedStatus(now: now, title: "Wake up", stop: "Stop") { _ in false }
+        check(failed.record == restored.record && f.alarms.count == 1, "failed fallback preserves the existing alarm")
     }
     // Exercise the native decoder with a real bundled tone, without a personal library.
     do {
@@ -264,7 +279,8 @@ let utc = tz("UTC")
                 try AlarmClip.convert(source, to: url)
                 check(false, "silent intro was accepted")
             } catch {
-                check(true, "silent intro rejected")
+                let previous = try AVAudioFile(forReading: url)
+                check(previous.length == clip.length, "silent intro rejected without replacing the prior clip")
             }
             for i in 0..<44100 { audio.floatChannelData![1][i] = 0.5 * sin(Float(i) * 0.1) }
             try writeSource()

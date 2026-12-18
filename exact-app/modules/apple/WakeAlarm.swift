@@ -20,7 +20,6 @@
 import Foundation
 #if os(iOS)
 import ActivityKit
-import MediaPlayer
 import AlarmKit
 import SwiftUI
 #endif
@@ -65,7 +64,11 @@ final class GoodTimeModule: ExactModule {
         if #available(iOS 26.0, *), watching.isEmpty {
             let changed = context.changed
             watching = [
-                Task { @MainActor in for await _ in NotificationCenter.default.notifications(named: AlarmMusic.playbackChanged) { changed("alarm") } },
+                Task { @MainActor in
+                    for await _ in NotificationCenter.default.notifications(named: UIApplication.didBecomeActiveNotification) {
+                        changed("alarm")
+                    }
+                },
                 Task { for await _ in AlarmManager.shared.alarmUpdates { changed("alarm") } },
                 Task { for await _ in AlarmManager.shared.authorizationUpdates { changed("alarm") } },
             ]
@@ -80,7 +83,7 @@ final class GoodTimeModule: ExactModule {
         let title = (request["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Wake up"
         let stop = (request["stop"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Stop"
         let sound = WakeAlarmSound.normalized(request["sound"] as? String)
-        let play = request["play"] as? String ?? "Play Song"
+        let pickerTitle = request["pickerTitle"] as? String ?? ""
         let agentNow = (request["now"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
         Task { @MainActor in
             let controller = self.alarm()
@@ -94,39 +97,40 @@ final class GoodTimeModule: ExactModule {
                         self.music.selection = nil
                         result = "changed"
                     } else {
-                        result = await self.music.pick()
+                        result = await self.music.pick(title: pickerTitle)
                     }
                     self.music.prune(keeping: controller.store.record?.song)
                     reply.send(["result": result])
                     return
-                case "stopMusic":
-                    MPMusicPlayerController.applicationQueuePlayer.stop()
-                    reply.send(["result": "stopped"])
-                    return
                 case "set":
-                    song = self.music.available
+                    song = self.music.selection.flatMap(self.music.available)
                 default: break
                 }
             }
             #endif
             switch op {
             case "status":
-                var json = controller.status().json
+                var json: [String: Any]
                 #if os(iOS)
                 if !self.context.agent, #available(iOS 26.0, *) {
-                    let selected = self.music.selection
-                    json["playing"] = AlarmMusic.playing
-                    json["song"] = selected?.title ?? ""
-                    json["clip"] = selected?.clip ?? false
+                    let snapshot = await controller.checkedStatus(now: Date(), title: title, stop: stop) {
+                        self.music.available($0) != nil
+                    }
+                    json = snapshot.json
+                    json["song"] = self.music.selection?.title ?? ""
+                } else {
+                    json = controller.status().json
                 }
+                #else
+                json = controller.status().json
                 #endif
                 reply.send(json)
-            case "pickSong", "removeSong", "stopMusic":
+            case "pickSong", "removeSong":
                 reply.send(["result": "failed"])
             case "set":
                 // The session's clock under the agent, so a drive repeats; the device's otherwise.
                 let now = self.context.agent ? (agentNow ?? Date()) : Date()
-                let snapshot = await controller.set(hhmm, timeZone: zone, now: now, title: title, stop: stop, sound: sound, song: song, play: play)
+                let snapshot = await controller.set(hhmm, timeZone: zone, now: now, title: title, stop: stop, sound: sound, song: song)
                 #if os(iOS)
                 if !self.context.agent { self.music.prune(keeping: snapshot.record?.song) }
                 #endif
@@ -171,25 +175,22 @@ final class AlarmKitWakeAlarmBackend: WakeAlarmBackend {
         return auth
     }
 
-    func schedule(id: UUID, at: Date, title: String, stop: String, sound: String, song: AlarmSong?, play: String) async throws -> WakeAlarmScheduled {
+    func schedule(id: UUID, at: Date, title: String, stop: String, sound: String, song: AlarmSong?) async throws -> WakeAlarmScheduled {
         // A tone is given by its name in Library/Sounds; one that is not there rings the default.
         let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
         let installed = library.flatMap { WakeAlarmSound.install(sound, bundleRoot: Bundle.main.bundleURL, library: $0) }
-        let clip = song.flatMap { $0.clip ? $0.filename : nil }
-        let intent = song.flatMap { $0.clip ? nil : PlayAlarmSong(song: $0, alarm: id) }
-        let button = intent.map { _ in AlarmButton(text: LocalizedStringResource(String.LocalizationValue(play)), textColor: .white, systemImageName: "play.fill") }
-        let alertSound: AlertConfiguration.AlertSound = (clip ?? installed).map { .named($0) } ?? .default
+        let alertSound: AlertConfiguration.AlertSound = (song?.filename ?? installed).map { .named($0) } ?? .default
         let given = installed == nil ? WakeAlarmSound.systemDefault : WakeAlarmSound.normalized(sound)
         let text = LocalizedStringResource(String.LocalizationValue(title))
         let alert: AlarmPresentation.Alert
         if #available(iOS 26.1, *) {
-            alert = AlarmPresentation.Alert(title: text, secondaryButton: button, secondaryButtonBehavior: button == nil ? nil : .custom)
+            alert = AlarmPresentation.Alert(title: text)
         } else {
             // 26.0 takes the Stop button from the app; 26.1 draws the system's own.
-            alert = AlarmPresentation.Alert(title: text, stopButton: AlarmButton(text: LocalizedStringResource(String.LocalizationValue(stop)), textColor: .white, systemImageName: "stop.circle"), secondaryButton: button, secondaryButtonBehavior: button == nil ? nil : .custom)
+            alert = AlarmPresentation.Alert(title: text, stopButton: AlarmButton(text: LocalizedStringResource(String.LocalizationValue(stop)), textColor: .white, systemImageName: "stop.circle"))
         }
         let attributes = AlarmAttributes<GoodTimeAlarmMetadata>(presentation: AlarmPresentation(alert: alert), metadata: nil, tintColor: .orange)
-        let configuration = AlarmManager.AlarmConfiguration<GoodTimeAlarmMetadata>.alarm(schedule: .fixed(at), attributes: attributes, secondaryIntent: intent, sound: alertSound)
+        let configuration = AlarmManager.AlarmConfiguration<GoodTimeAlarmMetadata>.alarm(schedule: .fixed(at), attributes: attributes, sound: alertSound)
         do {
             let alarm = try await manager.schedule(id: id, configuration: configuration)
             if case .fixed(let date)? = alarm.schedule { return WakeAlarmScheduled(at: date, sound: given, song: song) }

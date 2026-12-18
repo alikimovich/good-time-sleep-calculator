@@ -136,12 +136,14 @@ session only while something sounds. On set, `WakeAlarmSound.install` copies the
 the result screens' alarm card says which sound the scheduled alarm actually has ("Sound: …"). A new sound for a set alarm sets it again
 at the same time (the old one goes only once the new one is scheduled). The Clock app's own ringtones remain private.
 
-**Library songs (LKM-957).** The iOS MediaPlayer picker includes cloud items added to the user's library.
-AlarmClip exports up to 25 seconds of unprotected audio to PCM WAV in Library/Sounds. For protected or
-non-exportable items AlarmKit rings with the selected tone and offers Play Song. That foreground intent
-uses MediaPlayer's application queue, so no catalog token, MusicKit capability or background session is needed.
-The agent never opens the personal library. On a phone check a local import, a subscription song online and
-offline, revoked access, Play Song and Stop with the phone locked. The pinned Exact build has no media library
+**Library songs (LKM-957).** The searchable iOS picker queries MediaPlayer for local, unprotected
+songs with an asset URL. AlarmClip exports up to 25 seconds to PCM WAV in Library/Sounds before saving
+the preference. Scheduling checks the song and file again and uses the chosen tone if either is missing
+or AlarmKit rejects the clip. A status read (including on return to the foreground) can replace a
+missing song with the tone at the same fixed instant. While the app is closed, AlarmKit uses the
+already exported file.
+The agent never opens the personal library. On a phone check a local import, a protected download,
+an empty library, revoked access and a locked-screen ring. The pinned Exact build has no media library
 grant. The app's bunfig preloads tools/music-purpose.mjs to add localized NSAppleMusicUsageDescription through
 the builder's purpose table. Recheck that hook when moving exact.pin.
 

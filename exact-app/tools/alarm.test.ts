@@ -82,26 +82,25 @@ describe('sound', () => {
     expect(alarmView(UNSUPPORTED, 'en-US', 'UTC').sound).toBe('');
   });
   test('music preferences and the scheduled melody are independent', () => {
-    const reply = { available: true, scheduled: true, at, song: 'Library', clip: true, sound: 'pulse' };
+    const reply = { available: true, scheduled: true, at, song: 'Library', sound: 'pulse' };
     const fallback = alarmView(reply, 'en', 'UTC');
     expect(fallback.song).toBe('Library');
-    expect(fallback.clip).toBe(true);
     expect(fallback.scheduledSong).toBe('');
     expect(fallback.sound).toBe('pulse');
-    const stream = alarmView({ ...reply, scheduledSong: 'Cloud' }, 'en', 'UTC');
-    expect(stream.scheduledSong).toBe('Cloud');
-    expect(stream.scheduledClip).toBe(false);
-    const cleared = alarmView({ ...reply, at: 0, scheduledSong: 'Old', scheduledClip: true }, 'en', 'UTC');
+    const previous = alarmView({ ...reply, scheduledSong: 'Intro' }, 'en', 'UTC');
+    expect(previous.scheduledSong).toBe('Intro');
+    expect(previous.song).toBe('Library');
+    const cleared = alarmView({ ...reply, at: 0, scheduledSong: 'Old' }, 'en', 'UTC');
     expect(cleared.scheduledSong).toBe('');
-    expect(cleared.scheduledClip).toBe(false);
+    expect(cleared.song).toBe('Library');
   });
   test('setWakeAlarm passes the chosen sound, and a safe one', async () => {
     const { answer } = await import('../app.ts');
     const sent: Record<string, unknown>[] = [];
     const native = { available: true, later: async (r: Record<string, unknown>) => { sent.push(r); return { available: true, auth: 'authorized', scheduled: true, at, hhmm: '08:00', error: '', sound: r.sound }; } };
     const call = answer as unknown as (s: string, a: unknown[], st: unknown, sg: unknown, n: unknown) => Promise<{ sound: string }>;
-    const v = await call('setWakeAlarm', ['08:00', 'UTC', 'Wake up', 'Stop', at, 'en-US', 'pulse', 'Play Song'], null, null, native);
-    expect(sent[0].play).toBe('Play Song');
+    const v = await call('setWakeAlarm', ['08:00', 'UTC', 'Wake up', 'Stop', at, 'en-US', 'pulse'], null, null, native);
+    expect(sent[0]).not.toHaveProperty('play');
     expect(sent[0].sound).toBe('pulse');
     expect(v.sound).toBe('pulse');
     await call('setWakeAlarm', ['08:00', 'UTC', 'Wake up', 'Stop', at, 'en-US', 'nope'], null, null, native);
