@@ -134,8 +134,16 @@ session only while something sounds. On set, `WakeAlarmSound.install` copies the
 `assets/sounds/` to the app's `Library/Sounds/goodtime-alarm-<id>.wav` and AlarmKit is given
 `AlertConfiguration.AlertSound.named(<that name>)`; a tone that is not there, or an unknown id, rings `.default`, and
 the result screens' alarm card says which sound the scheduled alarm actually has ("Sound: …"). A new sound for a set alarm sets it again
-at the same time (the old one goes only once the new one is scheduled). There is no API to the Clock app's
-ringtones or to Apple Music, and the app says so.
+at the same time (the old one goes only once the new one is scheduled). The Clock app's own ringtones remain private.
+
+**Library songs (LKM-957).** The iOS MediaPlayer picker includes cloud items added to the user's library.
+AlarmClip exports up to 25 seconds of unprotected audio to PCM WAV in Library/Sounds. For protected or
+non-exportable items AlarmKit rings with the selected tone and offers Play Song. That foreground intent
+uses MediaPlayer's application queue, so no catalog token, MusicKit capability or background session is needed.
+The agent never opens the personal library. On a phone check a local import, a subscription song online and
+offline, revoked access, Play Song and Stop with the phone locked. The pinned Exact build has no media library
+grant. The app's bunfig preloads tools/music-purpose.mjs to add localized NSAppleMusicUsageDescription through
+the builder's purpose table. Recheck that hook when moving exact.pin.
 
 **Where it shows (LKM-698).** The result screens keep the per-time alarm buttons (and Bed Time's, in its subtitle). With
 nothing to report they show only the one-line hint "Tap an alarm button…"; the card (`AlarmStatus`) appears only for a

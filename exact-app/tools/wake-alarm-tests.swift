@@ -1,5 +1,6 @@
 // Tests of modules/apple/WakeAlarmCore.swift: the date, the permission and the one alarm.
 // Run: bun tools/wake-alarm-tests.mjs (compiles this file with the core for the Mac and runs it).
+import AVFoundation
 import Foundation
 
 var failures = 0
@@ -213,6 +214,64 @@ let utc = tz("UTC")
         let c = WakeAlarmController(backend: f, store: MemoryWakeAlarmStore())
         let s = await c.set("08:00", timeZone: utc, now: now, title: "Wake up", sound: "sunrise")
         check(s.record?.soundID == "default" && s.error == "", "a tone that is not there rings the default, and says so")
+    }
+    do {
+        let f = FixtureWakeAlarmBackend(auth: .authorized)
+        let c = WakeAlarmController(backend: f, store: MemoryWakeAlarmStore())
+        let local = AlarmSong(id: UInt64.max, title: "Intro", clip: true)
+        let cloud = AlarmSong(id: 2, title: "Cloud", clip: false)
+        check(local.available(hasItem: false, hasClip: true) == nil, "no library access or deleted song falls back")
+        check(local.available(hasItem: true, hasClip: false) == nil, "missing clip falls back")
+        check(cloud.available(hasItem: true, hasClip: false) == cloud, "protected music needs no local file")
+        func set(_ song: AlarmSong?) async -> WakeAlarmSnapshot {
+            await c.set("08:00", timeZone: utc, now: now, title: "Wake up", sound: "pulse", song: song)
+        }
+        let first = await set(local)
+        let again = await set(local)
+        check(first.json["scheduledClip"] as? Bool == true && first.record?.id == again.record?.id, "clip set once")
+        let stream = await set(cloud)
+        check(stream.record?.song == cloud && stream.record?.soundID == "pulse" && f.scheduleCount == 2,
+              "changing song replaces the same time and tone, keeps fallback")
+        let removed = await set(nil)
+        check(removed.record?.song == nil && f.scheduleCount == 3, "removing song restores the tone")
+        f.failNext = true
+        let retry = await set(local)
+        check(retry.error.isEmpty && retry.record?.soundID == "pulse" && retry.record?.song == nil &&
+              f.alarms.count == 1 && f.scheduleCount == 5, "rejected clip retries just the tone")
+    }
+    // Exercise the native decoder with a real bundled tone, without a personal library.
+    do {
+        let root = URL(fileURLWithPath: CommandLine.arguments[1])
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("alarm-\(UUID()).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            try AlarmClip.convert(root.appendingPathComponent("assets/sounds/alarm-chime.wav"), to: url)
+            let clip = try AVAudioFile(forReading: url)
+            check(clip.length > 0 && Double(clip.length) / clip.fileFormat.sampleRate < 30, "readable short alarm clip")
+            let source = url.deletingPathExtension().appendingPathExtension("source.wav")
+            defer { try? FileManager.default.removeItem(at: source) }
+            let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2)!
+            let audio = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44100 * 32)!
+            audio.frameLength = audio.frameCapacity
+            func writeSource() throws {
+                var settings = format.settings
+                settings[AVLinearPCMIsNonInterleaved] = false
+                let file = try AVAudioFile(forWriting: source, settings: settings)
+                try file.write(from: audio)
+            }
+            try writeSource()
+            do {
+                try AlarmClip.convert(source, to: url)
+                check(false, "silent intro was accepted")
+            } catch {
+                check(true, "silent intro rejected")
+            }
+            for i in 0..<44100 { audio.floatChannelData![1][i] = 0.5 * sin(Float(i) * 0.1) }
+            try writeSource()
+            try AlarmClip.convert(source, to: url)
+            let bounded = try AVAudioFile(forReading: url)
+            check(bounded.length == 25 * 44100, "long stereo song clipped at 25 seconds")
+        } catch { check(false, "clip export failed: \(error)") }
     }
     // A record from before sounds decodes, as the default.
     do {

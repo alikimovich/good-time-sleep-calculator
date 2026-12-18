@@ -115,6 +115,12 @@ export interface AlarmReply {
   error: string;
   /** The sound the scheduled alarm rings with (an `ALARM_SOUNDS` id): what the system was given. */
   sound?: string;
+  song?: string;
+  clip?: boolean;
+  scheduledSong?: string;
+  scheduledClip?: boolean;
+  playing?: boolean;
+  result?: string;
 }
 
 /** The alarm's sounds: the system's default, then Good Time's own tones (assets/sounds/alarm-<id>.wav,
@@ -150,6 +156,11 @@ export function alarmView(reply: Partial<AlarmReply> | null | undefined, locale:
     hhmm: scheduled ? String(r.hhmm) : '',
     error: String(r.error ?? ''),
     showError: alarmErrorShown(String(r.error ?? ''), String(r.auth)),
+    song: r.song ?? '',
+    clip: Boolean(r.song && r.clip),
+    scheduledSong: scheduled ? r.scheduledSong ?? '' : '',
+    scheduledClip: Boolean(scheduled && r.scheduledSong && r.scheduledClip),
+    playing: Boolean(r.playing),
     sound: scheduled ? alarmSound(r.sound) : '',
   };
 }
@@ -179,8 +190,13 @@ const sources: Sources = {
     native?.watch('alarm');
     return alarmView(await ask(native, { op: 'status' }), locale, timeZone);
   },
-  setWakeAlarm: async ([hhmm, timeZone, title, stop, now, locale, sound], _store, _storage, native) =>
-    alarmView(await ask(native, { op: 'set', hhmm, timeZone, title, stop, now, sound: alarmSound(sound) }), locale, timeZone),
+  alarmMusic: async ([op], _store, _storage, native) => {
+    if (!['pickSong', 'removeSong', 'stopMusic'].includes(op)) return { result: 'failed' };
+    const reply = await ask(native, { op });
+    return { result: reply.result ?? 'failed' };
+  },
+  setWakeAlarm: async ([hhmm, timeZone, title, stop, now, locale, sound, play], _store, _storage, native) =>
+    alarmView(await ask(native, { op: 'set', hhmm, timeZone, title, stop, now, play, sound: alarmSound(sound) }), locale, timeZone),
   cancelWakeAlarm: async ([locale, timeZone], _store, _storage, native) =>
     alarmView(await ask(native, { op: 'cancel' }), locale, timeZone),
 };

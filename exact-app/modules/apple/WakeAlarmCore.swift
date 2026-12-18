@@ -69,10 +69,25 @@ enum WakeAlarmSound {
     }
 }
 
+/// Library IDs stay native (a UInt64 need not fit a JavaScript number).
+struct AlarmSong: Codable, Equatable {
+    let id: UInt64
+    let title: String
+    let clip: Bool
+
+    var filename: String { "goodtime-song-\(id).wav" }
+
+    func available(hasItem: Bool, hasClip: Bool) -> AlarmSong? {
+        guard hasItem, !clip || hasClip else { return nil }
+        return self
+    }
+}
+
 /// What the system scheduled: when, and with which sound (the default if the tone was not there).
 struct WakeAlarmScheduled: Equatable {
     var at: Date
     var sound: String
+    var song: AlarmSong?
 }
 
 protocol WakeAlarmBackend: AnyObject {
@@ -80,7 +95,7 @@ protocol WakeAlarmBackend: AnyObject {
     func requestAuthorization() async -> WakeAlarmAuth
     /// Schedules a one-time alarm at `at` with `sound` (a `WakeAlarmSound` id); returns the date the
     /// system holds it for and the sound it was actually given.
-    func schedule(id: UUID, at: Date, title: String, stop: String, sound: String) async throws -> WakeAlarmScheduled
+    func schedule(id: UUID, at: Date, title: String, stop: String, sound: String, song: AlarmSong?, play: String) async throws -> WakeAlarmScheduled
     /// The system's alarm with this id: `absent` once it rang and was stopped or was removed;
     /// `unknown` when the list could not be read, which never drops the record.
     func lookup(id: UUID) -> WakeAlarmLookup
@@ -92,7 +107,8 @@ struct WakeAlarmRecord: Codable, Equatable {
     var id: UUID
     var at: Date
     var hhmm: String
-    /// The sound it rings with; nil in a record from before sounds, which rang the default.
+    var song: AlarmSong?
+    /// The tone (fallback for songs). Older records default to the system tone.
     var sound: String?
     var soundID: String { WakeAlarmSound.normalized(sound) }
 }
@@ -151,7 +167,8 @@ struct WakeAlarmSnapshot: Equatable {
     var json: [String: Any] {
         ["available": auth != .unsupported, "auth": auth.rawValue, "scheduled": record != nil,
          "at": record.map { $0.at.timeIntervalSince1970 * 1000 } ?? 0, "hhmm": record?.hhmm ?? "", "error": error,
-         "sound": record?.soundID ?? ""]
+         "sound": record?.soundID ?? "", "scheduledSong": record?.song?.title ?? "",
+         "scheduledClip": record?.song?.clip ?? false]
     }
 }
 
@@ -190,7 +207,7 @@ final class WakeAlarmController {
     /// the person has not been asked. Answers the alarm the system now holds, or the error and the
     /// alarm that was there before (kept on any failure).
     func set(_ hhmm: String, timeZone: TimeZone, now: Date, title: String, stop: String = "Stop",
-             sound requested: String = WakeAlarmSound.systemDefault) async -> WakeAlarmSnapshot {
+             sound requested: String = WakeAlarmSound.systemDefault, song: AlarmSong? = nil, play: String = "Play Song") async -> WakeAlarmSnapshot {
         let sound = WakeAlarmSound.normalized(requested)
         guard let backend else { return WakeAlarmSnapshot(auth: .unsupported, record: nil, error: "unsupported") }
         if inFlight { return with(status(), error: "busy") }
@@ -199,14 +216,18 @@ final class WakeAlarmController {
         let current = status()
         guard let target = WakeAlarmPlan.next(hhmm, after: now, timeZone: timeZone) else { return with(current, error: "invalid") }
         // The same alarm again (time and sound): nothing new is scheduled.
-        if let record = current.record, record.at == target, record.hhmm == hhmm, record.soundID == sound { return current }
+        if let record = current.record, record.at == target, record.hhmm == hhmm, record.soundID == sound, record.song == song { return current }
         var auth = backend.auth
         if auth == .notDetermined { auth = await backend.requestAuthorization() }
         guard auth == .authorized else { return with(status(), error: auth == .unsupported ? "unsupported" : "denied") }
         let id = UUID()
         let scheduled: WakeAlarmScheduled
         do {
-            scheduled = try await backend.schedule(id: id, at: target, title: title, stop: stop, sound: sound)
+            do {
+                scheduled = try await backend.schedule(id: id, at: target, title: title, stop: stop, sound: sound, song: song, play: play)
+            } catch WakeAlarmBackendError.failed where song != nil {
+                scheduled = try await backend.schedule(id: id, at: target, title: title, stop: stop, sound: sound, song: nil, play: play)
+            }
         } catch WakeAlarmBackendError.notAuthorized {
             return with(status(), error: "denied")
         } catch {
@@ -218,7 +239,7 @@ final class WakeAlarmController {
             if backend.cancel(id: id) { return with(status(), error: "failed") }
             // Neither went: keep the new one (the one asked for); the old id stays unreachable.
         }
-        let record = WakeAlarmRecord(id: id, at: scheduled.at, hhmm: hhmm, sound: WakeAlarmSound.normalized(scheduled.sound))
+        let record = WakeAlarmRecord(id: id, at: scheduled.at, hhmm: hhmm, song: scheduled.song, sound: WakeAlarmSound.normalized(scheduled.sound))
         store.record = record
         // The system's answer to `schedule`, not a re-read its list may not have caught up with.
         return WakeAlarmSnapshot(auth: backend.auth, record: record)
@@ -287,7 +308,7 @@ final class FixtureWakeAlarmBackend: WakeAlarmBackend {
         return auth
     }
 
-    func schedule(id: UUID, at: Date, title: String, stop: String, sound: String) async throws -> WakeAlarmScheduled {
+    func schedule(id: UUID, at: Date, title: String, stop: String, sound: String, song: AlarmSong?, play: String) async throws -> WakeAlarmScheduled {
         scheduleCount += 1
         if let duringSchedule { await duringSchedule() }
         guard auth == .authorized else { throw WakeAlarmBackendError.notAuthorized }
@@ -295,7 +316,7 @@ final class FixtureWakeAlarmBackend: WakeAlarmBackend {
         alarms[id] = at
         let given = missingTones.contains(sound) ? WakeAlarmSound.systemDefault : WakeAlarmSound.normalized(sound)
         sounds[id] = given
-        return WakeAlarmScheduled(at: at, sound: given)
+        return WakeAlarmScheduled(at: at, sound: given, song: song)
     }
 
     func lookup(id: UUID) -> WakeAlarmLookup {
