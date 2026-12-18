@@ -102,6 +102,9 @@ protocol WakeAlarmBackend: AnyObject {
     /// The system's alarm with this id: `absent` once it rang and was stopped or was removed;
     /// `unknown` when the list could not be read, which never drops the record.
     func lookup(id: UUID) -> WakeAlarmLookup
+    /// Sound edits may only replace a confirmed scheduled alarm, never stop an alert.
+    func isScheduled(id: UUID, at: Date) -> Bool
+    func cancelScheduled(id: UUID, at: Date) -> Bool
     /// Ends the alarm (stopping it if it is ringing); true when the system no longer has it.
     func cancel(id: UUID) -> Bool
 }
@@ -229,17 +232,24 @@ final class WakeAlarmController {
     /// move it after travel or resurrect an alarm that is already ringing.
     func checkedStatus(now: Date, title: String, stop: String, playable: (AlarmSong) -> Bool) async -> WakeAlarmSnapshot {
         let current = status()
-        guard !inFlight, let backend, current.auth == .authorized,
-              let record = current.record, let song = record.song, record.at > now,
-              !playable(song), backend.lookup(id: record.id) == .present(record.at) else { return current }
+        guard !inFlight, current.auth == .authorized, let record = current.record,
+              let song = record.song, record.at > now, !playable(song) else { return current }
+        return await changeSound(now: now, title: title, stop: stop, sound: record.soundID, song: nil)
+    }
+
+    func changeSound(now: Date, title: String, stop: String, sound: String, song: AlarmSong?) async -> WakeAlarmSnapshot {
+        let current = status()
+        guard !inFlight, let backend, current.auth == .authorized, let record = current.record,
+              record.at > now, record.soundID != sound || record.song != song,
+              backend.isScheduled(id: record.id, at: record.at) else { return current }
         inFlight = true
         defer { inFlight = false }
         return await replace(using: backend, at: record.at, hhmm: record.hhmm, title: title, stop: stop,
-                             sound: record.soundID, song: nil)
+                             sound: sound, song: song, editing: record)
     }
 
     private func replace(using backend: WakeAlarmBackend, at target: Date, hhmm: String, title: String,
-                         stop: String, sound: String, song: AlarmSong?) async -> WakeAlarmSnapshot {
+                         stop: String, sound: String, song: AlarmSong?, editing: WakeAlarmRecord? = nil) async -> WakeAlarmSnapshot {
         let id = UUID()
         let scheduled: WakeAlarmScheduled
         do {
@@ -255,7 +265,13 @@ final class WakeAlarmController {
         }
         // The new one is set: only now does the one it replaces go, and only ours, by its id. If the
         // old one will not go, the new one is taken back, so there are never two.
-        if let old = store.record, old.id != id, !backend.cancel(id: old.id) {
+        if let editing {
+            // Scheduling suspends. If the original started ringing or disappeared, undo only the new alarm.
+            guard store.record == editing, backend.cancelScheduled(id: editing.id, at: target) else {
+                _ = backend.cancel(id: id)
+                return with(status(), error: "failed")
+            }
+        } else if let old = store.record, old.id != id, !backend.cancel(id: old.id) {
             if backend.cancel(id: id) { return with(status(), error: "failed") }
             // Neither went: keep the new one (the one asked for); the old id stays unreachable.
         }
@@ -291,6 +307,7 @@ final class FixtureWakeAlarmBackend: WakeAlarmBackend {
     var failNext = false
     /// The list cannot be read (`lookup` answers unknown).
     var unreadable = false
+    var ringing: Set<UUID> = []
     /// Ids whose cancel does not take.
     var stuck: Set<UUID> = []
     private(set) var scheduleCount = 0
@@ -342,6 +359,14 @@ final class FixtureWakeAlarmBackend: WakeAlarmBackend {
     func lookup(id: UUID) -> WakeAlarmLookup {
         if unreadable { return .unknown }
         return alarms[id].map { .present($0) } ?? .absent
+    }
+
+    func isScheduled(id: UUID, at: Date) -> Bool {
+        lookup(id: id) == .present(at) && !ringing.contains(id)
+    }
+
+    func cancelScheduled(id: UUID, at: Date) -> Bool {
+        isScheduled(id: id, at: at) && cancel(id: id)
     }
 
     func cancel(id: UUID) -> Bool {

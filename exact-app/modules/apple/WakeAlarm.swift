@@ -15,6 +15,7 @@
 // `native.later` requests (app.ts):
 //   {op: "status"}
 //   {op: "set", hhmm: "07:15", timeZone: "Europe/Madrid", title: "Wake up", sound: "chime", now: <ms, agent only>}
+//   {op: "changeSound", title: "Wake up", stop: "Stop", sound: "pulse", now: <ms, agent only>}
 //   {op: "cancel"}
 // Each answers WakeAlarmSnapshot.json. A change says `changed("alarm")`.
 import Foundation
@@ -102,7 +103,7 @@ final class GoodTimeModule: ExactModule {
                     self.music.prune(keeping: controller.store.record?.song)
                     reply.send(["result": result])
                     return
-                case "set":
+                case "set", "changeSound":
                     song = self.music.selection.flatMap(self.music.available)
                 default: break
                 }
@@ -127,10 +128,15 @@ final class GoodTimeModule: ExactModule {
                 reply.send(json)
             case "pickSong", "removeSong":
                 reply.send(["result": "failed"])
-            case "set":
+            case "set", "changeSound":
                 // The session's clock under the agent, so a drive repeats; the device's otherwise.
                 let now = self.context.agent ? (agentNow ?? Date()) : Date()
-                let snapshot = await controller.set(hhmm, timeZone: zone, now: now, title: title, stop: stop, sound: sound, song: song)
+                let snapshot: WakeAlarmSnapshot
+                if op == "changeSound" {
+                    snapshot = await controller.changeSound(now: now, title: title, stop: stop, sound: sound, song: song)
+                } else {
+                    snapshot = await controller.set(hhmm, timeZone: zone, now: now, title: title, stop: stop, sound: sound, song: song)
+                }
                 #if os(iOS)
                 if !self.context.agent { self.music.prune(keeping: snapshot.record?.song) }
                 #endif
@@ -206,6 +212,18 @@ final class AlarmKitWakeAlarmBackend: WakeAlarmBackend {
         guard let alarm = listed.first(where: { $0.id == id }) else { return .absent }
         if case .fixed(let date)? = alarm.schedule { return .present(date) }
         return .unknown
+    }
+
+    func isScheduled(id: UUID, at: Date) -> Bool {
+        guard let alarm = (try? manager.alarms)?.first(where: { $0.id == id }),
+              alarm.state == .scheduled, case .fixed(let date)? = alarm.schedule else { return false }
+        return date == at && date > Date()
+    }
+
+    func cancelScheduled(id: UUID, at: Date) -> Bool {
+        guard isScheduled(id: id, at: at) else { return false }
+        try? manager.cancel(id: id)
+        return lookup(id: id) == .absent
     }
 
     func cancel(id: UUID) -> Bool {

@@ -191,6 +191,8 @@ const sources: Sources = {
   },
   setWakeAlarm: async ([hhmm, timeZone, title, stop, now, locale, sound], _store, _storage, native) =>
     alarmView(await ask(native, { op: 'set', hhmm, timeZone, title, stop, now, sound: alarmSound(sound) }), locale, timeZone),
+  changeWakeSound: async ([title, stop, now, locale, timeZone, sound], _store, _storage, native) =>
+    alarmView(await ask(native, { op: 'changeSound', title, stop, now, sound: alarmSound(sound) }), locale, timeZone),
   cancelWakeAlarm: async ([locale, timeZone], _store, _storage, native) =>
     alarmView(await ask(native, { op: 'cancel' }), locale, timeZone),
 };

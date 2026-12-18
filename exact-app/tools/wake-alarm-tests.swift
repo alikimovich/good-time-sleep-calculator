@@ -254,6 +254,41 @@ let utc = tz("UTC")
         let failed = await c.checkedStatus(now: now, title: "Wake up", stop: "Stop") { _ in false }
         check(failed.record == restored.record && f.alarms.count == 1, "failed fallback preserves the existing alarm")
     }
+    do {
+        let f = FixtureWakeAlarmBackend(auth: .authorized)
+        let c = WakeAlarmController(backend: f, store: MemoryWakeAlarmStore())
+        let song = AlarmSong(id: 1, title: "Morning")
+        let initial = await c.set("08:00", timeZone: utc, now: now, title: "Wake up", sound: "pulse")
+        let instant = initial.record!.at
+        func edit(_ selection: AlarmSong?, at date: Date) async -> WakeAlarmSnapshot {
+            await c.changeSound(now: date, title: "Wake up", stop: "Stop", sound: "pulse", song: selection)
+        }
+        let travelZone = TimeZone(secondsFromGMT: 3 * 3600)!
+        check(WakeAlarmPlan.next("08:00", after: now, timeZone: travelZone) != instant, "travel changes the next wall time")
+        let picked = await edit(song, at: now)
+        check(picked.record?.at == instant && picked.record?.song == song, "picking a song keeps the fixed date")
+        let cleared = await edit(nil, at: now)
+        let original = cleared.record!
+        check(original.at == instant && original.song == nil && original.soundID == "pulse" &&
+              f.alarms == [original.id: instant], "removing a song keeps the fixed date and fallback")
+        let count = f.scheduleCount
+        _ = await edit(song, at: instant)
+        f.unreadable = true
+        _ = await edit(song, at: now)
+        f.unreadable = false
+        f.ringing.insert(original.id)
+        _ = await edit(song, at: now)
+        check(f.scheduleCount == count && !f.cancelled.contains(original.id), "due, unconfirmed and ringing alarms stay untouched")
+        f.ringing.remove(original.id)
+        f.duringSchedule = { f.ringing.insert(original.id) }
+        let raced = await edit(song, at: now)
+        f.duringSchedule = nil
+        check(raced.record == original && !f.cancelled.contains(original.id) && f.alarms == [original.id: instant],
+              "ring during sound change rolls back only the replacement")
+        f.alarms[original.id] = nil
+        let gone = await edit(song, at: now)
+        check(gone.record == nil && f.alarms.isEmpty, "a song change cannot resurrect a dismissed alarm")
+    }
     // Exercise the native decoder with a real bundled tone, without a personal library.
     do {
         let root = URL(fileURLWithPath: CommandLine.arguments[1])

@@ -152,14 +152,15 @@ component GoodTime
     alarmError = false
     send alarmSet = setWakeAlarm(hhmm, time.timeZone, t("alarm.title"), t("alarm.stop"),
       time.epochAtZero + performanceNow(), time.formatLocale, alarmSound)
-  // A new sound for a set alarm sets it again, same time, with that sound (replacing it only once
-  // the new one is scheduled); unset, it is the next alarm's sound.
+  // Only an explicit time tap chooses a new occurrence. Sound edits keep the fixed date.
+  action updateAlarmSound(v: string)
+    alarmError = false
+    send alarmSet = changeWakeSound(t("alarm.title"), t("alarm.stop"), time.epochAtZero + performanceNow(),
+      time.formatLocale, time.timeZone, v)
   action chooseSound(v: string)
     alarmSound = v
     if alarm.scheduled and alarm.sound != v and not alarmBusy
-      alarmError = false
-      send alarmSet = setWakeAlarm(alarm.hhmm, time.timeZone, t("alarm.title"), t("alarm.stop"),
-        time.epochAtZero + performanceNow(), time.formatLocale, v)
+      updateAlarmSound(v)
   action changeMusic(op: string)
     stopSounds(group="alarm-preview")
     musicError = ""
@@ -167,7 +168,7 @@ component GoodTime
   action musicAnswered
     let result = match music { case some(r) => r.result, case none => "failed" }
     if result == "changed" and alarm.scheduled
-      setAlarm(alarm.hhmm)
+      updateAlarmSound(alarmSound)
     if result == "denied" or result == "failed" or result == "empty"
       musicError = result
   // Only on a tap; under the agent nothing plays (the runner records it).

@@ -105,5 +105,7 @@ describe('sound', () => {
     expect(v.sound).toBe('pulse');
     await call('setWakeAlarm', ['08:00', 'UTC', 'Wake up', 'Stop', at, 'en-US', 'nope'], null, null, native);
     expect(sent[1].sound).toBe('default');
+    await call('changeWakeSound', ['Wake up', 'Stop', at, 'en-US', 'Asia/Tokyo', 'chime'], null, null, native);
+    expect(sent[2]).toEqual({ op: 'changeSound', title: 'Wake up', stop: 'Stop', now: at, sound: 'chime' });
   });
 });
