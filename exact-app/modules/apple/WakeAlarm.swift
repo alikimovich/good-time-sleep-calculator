@@ -221,9 +221,7 @@ final class AlarmKitWakeAlarmBackend: WakeAlarmBackend {
     }
 
     func cancelScheduled(id: UUID, at: Date) -> Bool {
-        guard isScheduled(id: id, at: at) else { return false }
-        try? manager.cancel(id: id)
-        return lookup(id: id) == .absent
+        cancelForReplacement(id: id, at: at) { try manager.cancel(id: id) }
     }
 
     func cancel(id: UUID) -> Bool {

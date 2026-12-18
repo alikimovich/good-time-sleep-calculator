@@ -109,6 +109,19 @@ protocol WakeAlarmBackend: AnyObject {
     func cancel(id: UUID) -> Bool
 }
 
+extension WakeAlarmBackend {
+    func cancelForReplacement(id: UUID, at: Date, perform: () throws -> Void) -> Bool {
+        guard isScheduled(id: id, at: at) else { return false }
+        do {
+            try perform()
+            // An unreadable list after success must not cause rollback of the only remaining alarm.
+            return true
+        } catch {
+            return lookup(id: id) == .absent
+        }
+    }
+}
+
 struct WakeAlarmRecord: Codable, Equatable {
     var id: UUID
     var at: Date
@@ -307,6 +320,7 @@ final class FixtureWakeAlarmBackend: WakeAlarmBackend {
     var failNext = false
     /// The list cannot be read (`lookup` answers unknown).
     var unreadable = false
+    var unreadableAfterCancelling: UUID?
     var ringing: Set<UUID> = []
     /// Ids whose cancel does not take.
     var stuck: Set<UUID> = []
@@ -366,7 +380,10 @@ final class FixtureWakeAlarmBackend: WakeAlarmBackend {
     }
 
     func cancelScheduled(id: UUID, at: Date) -> Bool {
-        isScheduled(id: id, at: at) && cancel(id: id)
+        cancelForReplacement(id: id, at: at) {
+            guard cancel(id: id) else { throw WakeAlarmBackendError.failed("fixture") }
+            if unreadableAfterCancelling == id { unreadable = true }
+        }
     }
 
     func cancel(id: UUID) -> Bool {

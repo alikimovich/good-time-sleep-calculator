@@ -256,6 +256,37 @@ let utc = tz("UTC")
     }
     do {
         let f = FixtureWakeAlarmBackend(auth: .authorized)
+        let store = MemoryWakeAlarmStore()
+        let c = WakeAlarmController(backend: f, store: store)
+        let initial = await c.set("08:00", timeZone: utc, now: now, title: "Wake up", sound: "pulse")
+        let original = initial.record!
+        f.unreadableAfterCancelling = original.id
+        let song = AlarmSong(id: 1, title: "Morning")
+        let result = await c.changeSound(now: now, title: "Wake up", stop: "Stop", sound: "pulse", song: song)
+        check(f.unreadable && result.error.isEmpty && result.record.map { replacement in
+            replacement.id != original.id && replacement.song == song && replacement.at == original.at &&
+            store.record == replacement && f.alarms == [replacement.id: original.at]
+        } == true, "successful cancellation followed by unreadable alarm list keeps replacement")
+    }
+    do {
+        let f = FixtureWakeAlarmBackend(auth: .authorized)
+        let id = UUID()
+        let at = now.addingTimeInterval(3600)
+        f.alarms[id] = at
+        f.stuck.insert(id)
+        check(!f.cancelScheduled(id: id, at: at), "a thrown cancellation with the original still scheduled fails")
+        check(!f.cancelForReplacement(id: id, at: at) {
+            f.unreadable = true
+            throw WakeAlarmBackendError.failed("fixture")
+        }, "a thrown cancellation with an unreadable list fails")
+        f.unreadable = false
+        check(f.cancelForReplacement(id: id, at: at) {
+            f.alarms[id] = nil
+            throw WakeAlarmBackendError.failed("fixture")
+        }, "a thrown cancellation succeeds on confirmed absence")
+    }
+    do {
+        let f = FixtureWakeAlarmBackend(auth: .authorized)
         let c = WakeAlarmController(backend: f, store: MemoryWakeAlarmStore())
         let song = AlarmSong(id: 1, title: "Morning")
         let initial = await c.set("08:00", timeZone: utc, now: now, title: "Wake up", sound: "pulse")
