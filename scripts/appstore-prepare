@@ -2,6 +2,7 @@
 # LKM-771: drafts the App Store version of the Exact app; never submits it for review.
 #   scripts/appstore-prepare           # create or reuse the version in release.json, upload fastlane/metadata and
 #                                      # fastlane/screenshots, set the URLs, attach the newest VALID build, manual release
+#   scripts/appstore-prepare --build <number>   # the same, attaching that VALID build of the version instead
 #   scripts/appstore-prepare --state   # only read back what App Store Connect has for that version
 # Both print the read-back as JSON. Submitting for review stays Andrei's action in App Store Connect.
 # The API key comes from the release config outside the repository (docs/release.md).
@@ -10,10 +11,15 @@ umask 077
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 lane="appstore_prepare"
+build_args=()
 case "${1:-}" in
   "") ;;
   --state) lane="appstore_state" ;;
-  *) fail "usage: scripts/appstore-prepare [--state]" ;;
+  --build)
+    [[ "${2:-}" =~ ^[0-9]+$ ]] || fail "usage: scripts/appstore-prepare [--build <number> | --state]"
+    build_args=("build:$2")
+    ;;
+  *) fail "usage: scripts/appstore-prepare [--build <number> | --state]" ;;
 esac
 
 config="${GT_RELEASE_CONFIG:-$HOME/.appstoreconnect/good-time.json}"
@@ -31,5 +37,5 @@ export FASTLANE_SKIP_UPDATE_CHECK=1 FASTLANE_HIDE_CHANGELOG=1
 version="$(jq -r '.marketing_version' "$ROOT/release.json")"
 out="$(mktemp -t good-time-appstore).json"
 step "fastlane ios $lane version:$version"
-(cd "$ROOT" && fastlane ios "$lane" "version:$version" "output:$out")
+(cd "$ROOT" && fastlane ios "$lane" "version:$version" "output:$out" ${build_args[@]+"${build_args[@]}"})
 cat "$out"

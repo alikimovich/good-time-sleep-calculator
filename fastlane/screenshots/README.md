@@ -19,7 +19,8 @@ The 1.1.1 set (LKM-969) is taken from build 20's commit `fd7235f`, whose Setting
 “Choose a song” (en-US), “Выбрать песню” (ru), “Elegir una canción” (es-ES and es-MX). The drive stops before
 the music library opens, so no library, real or synthetic, is in any shot. Later commits moved that choice into
 the Sound menu; a version with such a build needs the set retaken from its commit.
-After a retake, run `scripts/appstore-prepare` and confirm four screenshots per display type in each locale.
+After a retake, run `scripts/appstore-prepare --build <that build>` (1.1.1: `--build 20`) and confirm four
+screenshots per display type in each locale and that build in the read-back.
 
 How they are made, so nothing in them claims more than the app does:
 
