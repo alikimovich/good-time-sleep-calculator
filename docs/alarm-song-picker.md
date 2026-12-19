@@ -18,7 +18,13 @@ cannot distinguish a second lookup failure, clip export or conversion failure,
 or a missing native response. It gives no evidence that the saved song
 itself failed to load.
 
-## Check the patched build
+The error beside “In the Morning” most likely concerned the attempted
+replacement. The picker filters out items already marked as protected or
+cloud-only, so check for a failed export or conversion even if the library
+preview plays. The library may also report protection or a changed download
+state after listing. The old error did not distinguish these cases.
+
+## Still to verify on TestFlight
 
 Use a test iPhone with two unprotected local songs, no scheduled alarm and
 a normal launch. Exact's agent bypasses the personal library. In Console
@@ -33,9 +39,14 @@ events and numeric error codes. No track metadata is needed.
 3. Reopen and tap the second title, then repeat with the first song using
    the empty space beside its artist. Each tap should dismiss, report
    “Replacing saved song: true”, save the choice and update Sound.
-4. If preparation fails, capture the protection, export or conversion event
-   and the saved clip readiness. Confirm the new title, reason and fallback
-   tone appear. A “Library validation failed” event after a ready clip
-   indicates a separate check of the saved preference.
+4. Repeat with the replacement that previously failed. Look for “Picker
+   finished with selection: true” followed by “Saved picker choice”.
+   An export failure can recover on the second preset. Check the final
+   “Clip ready” value. If false, record the preparation failure and confirm
+   the new title, reason and fallback tone appear. A “Library validation
+   failed” event after a ready clip indicates a separate check of the saved
+   preference. If a fallback is shown, set a test alarm for the next
+   available wake-up time, confirm the scheduled tone matches and listen
+   for it when the alarm fires.
 5. Choose Chime and reopen Settings. Confirm the song and error are gone
    and Preview plays Chime.
