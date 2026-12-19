@@ -9,8 +9,13 @@ display type by size, order by file name).
 | `<locale>/iphone69-*.png` | iPhone 6.9" (iPhone 17 Pro Max), `APP_IPHONE_67` | 1320×2868 |
 | `<locale>/ipad13-*.png` | iPad 13" (iPad Pro 13-inch M5), `APP_IPAD_PRO_3GEN_129` | 2064×2752 |
 
-Each set: 1 the intro, 2 Wake Up's times, 3 Settings with the Sunrise tone, 4 Bed Time with an alarm set. Locales:
+The capture script produces 1 the intro, 2 Wake Up's times, 3 Settings with the Sunrise tone, 4 Bed Time with an alarm set. Locales:
 en-US, ru, es-ES, es-MX; the app and the simulator's language and region are the locale's.
+
+The initial 1.1.1 draft reuses shots 1, 2 and 4. Shot 3 from 1.1.0 predates “Choose a song” and is omitted.
+To restore it, run `scripts/appstore-screenshots` on a Mac with CoreSimulator access. Check that Settings shows
+the localized song button in all eight sets before rerunning `scripts/appstore-prepare`. The agent skips the
+real library picker, so the capture never needs a personal music library.
 
 How they are made, so nothing in them claims more than the app does:
 

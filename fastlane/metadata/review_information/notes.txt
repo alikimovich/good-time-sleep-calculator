@@ -1,0 +1,3 @@
+On an iPhone or iPad with iOS or iPadOS 26 or later, open Good Time’s Settings, tap “Choose a song” and allow music library access. Select a downloaded, unprotected song, such as a synced MP3. Cloud-only and copy-protected tracks are excluded.
+
+On Wake Up, tap the alarm button next to a time and allow alarms. The alarm uses up to 25 seconds of the song. The clip stays on the device. If you decline music library access, you can still use the built-in tones. No sign-in is required.
