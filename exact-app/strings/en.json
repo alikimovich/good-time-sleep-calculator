@@ -35,7 +35,7 @@
   "purpose.alarms": "Good Time sets the wake-up alarm you choose, so it rings at that time.",
   "alarm.stop": "Stop",
   "alarm.sound": "Sound",
-  "alarm.sound.default": "System default",
+  "alarm.sound.default": "Default",
   "alarm.sound.sunrise": "Sunrise",
   "alarm.sound.chime": "Chime",
   "alarm.sound.pulse": "Pulse",
@@ -44,13 +44,9 @@
   "alarm.sound_of": "Sound: {sound}",
   "purpose.music": "Good Time uses your music library to play the song you choose for your alarm.",
   "alarm.pick_song": "Choose a song",
-  "alarm.remove_song": "Remove song",
-  "alarm.fallback": "Fallback tone",
-  "alarm.clip": "The alarm plays a clip of {song}. If unavailable, it rings with {tone}.",
   "alarm.music_empty": "No playable songs. Only downloaded, unprotected songs can be used.",
   "alarm.music_denied": "Allow music library access in Settings to choose a song.",
   "alarm.music_failed": "Couldn’t load the song. Choose another or use a tone.",
-  "alarm.sound_note": "Choose a song from your music library or use a tone.",
   "settings.section.alarm": "Alarm",
-  "alarm.settings_hint": "Set an alarm with the alarm button beside a wake-up time."
+  "alarm.settings_hint": "Tap the alarm button beside a wake-up time."
 }

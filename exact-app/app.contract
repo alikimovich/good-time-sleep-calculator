@@ -40,6 +40,7 @@ shape AlarmView
   // The sound the scheduled alarm rings with: "default" (the system's) or a tone's id; "" unscheduled.
   sound: string
   song: string
+  songPlayable: bool
   scheduledSong: string
 
 shape MusicResult
@@ -116,6 +117,7 @@ component GoodTime
   // The alarm's sound, kept across launches: "default" or a tone's id (app.ts ALARM_SOUNDS).
   state alarmSound = "default" persist
   mutation music as shape MusicResult refreshes alarm then musicAnswered
+  mutation songPreview as shape MusicResult
   state musicError = ""
   derive alarmBusy = pending(music) or pending(alarmSet) or pending(alarmCancelled)
 
@@ -132,14 +134,14 @@ component GoodTime
     showIntro = false
     now = performanceNow()
   action pick(name: string)
-    stopSounds(group="alarm-preview")
+    stopPreview()
     nav = select(nav, name)
   // Leaving Settings (back, a link, a tab) stops a sound preview still playing there.
   action follow(url: string)
-    stopSounds(group="alarm-preview")
+    stopPreview()
     nav = go(nav, url)
   action back
-    stopSounds(group="alarm-preview")
+    stopPreview()
     nav = back(nav)
   action openSettings
     nav = push(nav, path("settings"))
@@ -158,11 +160,22 @@ component GoodTime
     send alarmSet = changeWakeSound(t("alarm.title"), t("alarm.stop"), time.epochAtZero + performanceNow(),
       time.formatLocale, time.timeZone, v)
   action chooseSound(v: string)
-    alarmSound = v
-    if alarm.scheduled and alarm.sound != v and not alarmBusy
-      updateAlarmSound(v)
+    if v == "pickSong"
+      changeMusic("pickSong")
+    else
+      if v != "song"
+        alarmSound = v
+        if alarm.song != ""
+          // musicAnswered updates the scheduled alarm after the clip is deselected,
+          // even when v was already the stored tone.
+          changeMusic("removeSong")
+        else
+          stopPreview()
+          musicError = ""
+          if alarm.scheduled and alarm.sound != v and not alarmBusy
+            updateAlarmSound(v)
   action changeMusic(op: string)
-    stopSounds(group="alarm-preview")
+    stopPreview()
     musicError = ""
     send music = alarmMusic(op, t("alarm.pick_song"))
   action musicAnswered
@@ -171,11 +184,17 @@ component GoodTime
       updateAlarmSound(alarmSound)
     if result == "denied" or result == "failed" or result == "empty"
       musicError = result
-  // Only on a tap; under the agent nothing plays (the runner records it).
-  action previewSound
+  action stopPreview
     stopSounds(group="alarm-preview")
-    if alarmSound != "default"
-      playSound(`assets/sounds/alarm-${alarmSound}.wav`, group="alarm-preview")
+    if alarm.song != ""
+      send songPreview = alarmMusic("stopPreview", "")
+  action previewSound
+    if alarm.songPlayable
+      send songPreview = alarmMusic("previewSong", "")
+    else
+      if alarm.song == "" and alarmSound != "default"
+        stopSounds(group="alarm-preview")
+        playSound(`assets/sounds/alarm-${alarmSound}.wav`, group="alarm-preview")
   action alarmAnswered
     alarmError = match alarmSet { case some(r) => r.showError, case none => false }
   action cancelAlarm
@@ -320,26 +339,26 @@ component GoodTime
                         text t("settings.section.alarm")
                       if alarm.available
                         row
-                          text (alarm.song == "" ? t("alarm.sound") : t("alarm.fallback"))
-                          select value=alarmSound change=chooseSound disabled=alarmBusy aria-label=(alarm.song == "" ? t("alarm.sound") : t("alarm.fallback"))
+                          text t("alarm.sound")
+                          select value=(alarm.song == "" ? alarmSound : "song") change=chooseSound disabled=alarmBusy aria-label=t("alarm.sound")
                             testId="settings-alarm-sound"
+                            if alarm.song != ""
+                              option alarm.song value="song"
                             option t("alarm.sound.default") value="default"
                             option t("alarm.sound.sunrise") value="sunrise"
                             option t("alarm.sound.chime") value="chime"
                             option t("alarm.sound.pulse") value="pulse"
+                            // Drop the command while the picker is open so a cancelled or denied
+                            // request restores the checked sound even when the value never changed.
+                            if not pending(music)
+                              option `${t("alarm.pick_song")}…` value="pickSong"
                         // Preview is the row itself (LKM-714), a grouped list's button row: UIKit's own cell,
                         // whose title starts at the cell's margin as Sound's label does. A button inside a
                         // `row` is a UIButton in a custom cell and adds its own content inset before the text.
-                        if alarmSound != "default"
-                          button press=previewSound aria-label=t("alarm.preview_of", sound=toneName(alarmSound))
+                        if alarm.songPlayable or (alarm.song == "" and alarmSound != "default")
+                          button press=previewSound disabled=alarmBusy aria-label=t("alarm.preview_of", sound=(alarm.song == "" ? toneName(alarmSound) : alarm.song))
                             testId="settings-alarm-preview"
                             text t("alarm.preview") color="AccentColor"
-                        button press=changeMusic("pickSong") disabled=alarmBusy testId="settings-alarm-song"
-                          text t("alarm.pick_song") color="AccentColor"
-                        if alarm.song != ""
-                          text t("alarm.clip", song=alarm.song, tone=toneName(alarmSound))
-                          button press=changeMusic("removeSong") disabled=alarmBusy testId="settings-remove-song"
-                            text t("alarm.remove_song") color="AccentColor"
                         if musicError == "empty"
                           text t("alarm.music_empty") role="alert"
                         if musicError != "" and musicError != "empty"
@@ -349,7 +368,7 @@ component GoodTime
                               text t("alarm.open_settings")
                       footer
                         // A sound change that could not re-set a scheduled alarm says so beside the picker.
-                        text (not alarm.available ? t("alarm.unsupported") : ((alarmError or alarm.showError) ? `${t("alarm.failed")} ${t("alarm.settings_hint")} ${t("alarm.sound_note")}` : `${t("alarm.settings_hint")} ${t("alarm.sound_note")}`))
+                        text (not alarm.available ? t("alarm.unsupported") : ((alarmError or alarm.showError) ? `${t("alarm.failed")} ${t("alarm.settings_hint")}` : t("alarm.settings_hint")))
                           testId="settings-alarm-note"
       row role="tablist" display=(showIntro ? "none" : "flex")
         button role="tab" aria-controls="panel-wakeup" aria-selected=(nav.tab == "wakeup") press=pick("wakeup")
@@ -443,8 +462,9 @@ component AlarmStatus
                 image "symbol:icon.alarm" color="gt.highlight" aria-hidden=true
                 text t("alarm.scheduled", date=alarm.label) font-size="1rem" font-weight=600 color="gt.highlight" flex=1
                   testId=`${prefix}-alarm-scheduled`
-              text t("alarm.sound_of", sound=(alarm.scheduledSong != "" ? alarm.scheduledSong : toneName(alarm.sound))) font-size="0.9375rem" color="gt.text2"
-                testId=`${prefix}-alarm-sound-scheduled`
+              if alarm.scheduledSong != "" or alarm.song == ""
+                text t("alarm.sound_of", sound=(alarm.scheduledSong != "" ? alarm.scheduledSong : toneName(alarm.sound))) font-size="0.9375rem" color="gt.text2"
+                  testId=`${prefix}-alarm-sound-scheduled`
               text t("alarm.owned") font-size="0.8125rem" color="gt.text3"
               button press=cancel disabled=busy testId=`${prefix}-alarm-cancel`
                 text t("alarm.cancel")

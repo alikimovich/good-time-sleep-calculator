@@ -85,6 +85,9 @@ describe('sound', () => {
     const reply = { available: true, scheduled: true, at, song: 'Library', sound: 'pulse' };
     const fallback = alarmView(reply, 'en', 'UTC');
     expect(fallback.song).toBe('Library');
+    expect(fallback.songPlayable).toBe(false);
+    expect(alarmView({ ...reply, songPlayable: true }, 'en', 'UTC').songPlayable).toBe(true);
+    expect(alarmView({ songPlayable: true }, 'en', 'UTC').songPlayable).toBe(false);
     expect(fallback.scheduledSong).toBe('');
     expect(fallback.sound).toBe('pulse');
     const previous = alarmView({ ...reply, scheduledSong: 'Intro' }, 'en', 'UTC');
@@ -93,6 +96,19 @@ describe('sound', () => {
     const cleared = alarmView({ ...reply, at: 0, scheduledSong: 'Old' }, 'en', 'UTC');
     expect(cleared.scheduledSong).toBe('');
     expect(cleared.song).toBe('Library');
+  });
+  test('song commands reach the music module and preserve picker outcomes', async () => {
+    const { answer } = await import('../app.ts');
+    const call = answer as unknown as (s: string, a: string[], st: null, sg: null, n: unknown) => Promise<{ result: string }>;
+    for (const [op, result] of [['pickSong', 'denied'], ['pickSong', 'empty'], ['pickSong', 'cancelled'],
+      ['pickSong', 'failed'], ['pickSong', 'changed'], ['previewSong', 'playing'], ['stopPreview', 'stopped'], ['removeSong', 'changed']]) {
+      const pickerTitle = op === 'pickSong' ? 'Choose a song' : '';
+      let sent: unknown;
+      const native = { available: true, later: async (request: unknown) => { sent = request; return { result }; } };
+      const reply = await call('alarmMusic', [op, pickerTitle], null, null, native);
+      expect(sent).toEqual({ op, pickerTitle });
+      expect(reply.result).toBe(result);
+    }
   });
   test('setWakeAlarm passes the chosen sound, and a safe one', async () => {
     const { answer } = await import('../app.ts');
