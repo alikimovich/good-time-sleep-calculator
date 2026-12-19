@@ -193,7 +193,8 @@ platform :ios do
   end
 
   desc "Draft the App Store version (LKM-771): create or reuse it, upload fastlane/metadata and fastlane/screenshots,"
-  desc "set the URLs, attach the newest VALID build of the version, release manually. Never submits for review."
+  desc "set the URLs, attach the newest VALID build of the version (or build:<number>), release manually."
+  desc "Never submits for review."
   lane :appstore_prepare do |options|
     authenticate
     version_string = require_option(options, :version)
@@ -208,8 +209,10 @@ platform :ios do
       UI.user_error!("#{version_string} is #{draft.app_store_state}; only a draft (#{EDITABLE_VERSION_STATES.join(', ')}) is edited.") unless EDITABLE_VERSION_STATES.include?(draft.app_store_state)
     end
 
-    build = GoodTimeAppStoreBuilds.newest_valid(Spaceship::ConnectAPI::Build.all(**GoodTimeAppStoreBuilds.valid_query(app.id, version_string)))
-    UI.user_error!("No VALID build of #{version_string}. Run scripts/beta-ios first.") unless build
+    # build:<number> pins the build whose UI the screenshots show (LKM-969); otherwise the newest VALID one.
+    pinned = options[:build].to_s.empty? ? nil : options[:build].to_s
+    build = GoodTimeAppStoreBuilds.newest_valid(Spaceship::ConnectAPI::Build.all(**GoodTimeAppStoreBuilds.valid_query(app.id, version_string)), pinned)
+    UI.user_error!(pinned ? "Build #{pinned} of #{version_string} is not VALID and unexpired." : "No VALID build of #{version_string}. Run scripts/beta-ios first.") unless build
 
     support_url = url_answers_200?(SUPPORT_URL) ? SUPPORT_URL : SUPPORT_URL_FALLBACK
     UI.important("Support URL: #{support_url}#{support_url == SUPPORT_URL ? '' : " (#{SUPPORT_URL} does not answer 200)"}")

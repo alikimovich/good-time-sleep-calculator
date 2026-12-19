@@ -137,8 +137,9 @@ review is Andrei's action** in App Store Connect; no lane submits, releases, or 
 `scripts/release.test.ts` fails if one could.
 
 ```sh
-scripts/appstore-prepare           # draft release.json's version (1.1.1) and print the read-back
-scripts/appstore-prepare --state   # only the read-back
+scripts/appstore-prepare             # draft release.json's version (1.1.1) and print the read-back
+scripts/appstore-prepare --build 20  # the same, attaching build 20 instead of the newest VALID build
+scripts/appstore-prepare --state     # only the read-back
 ```
 
 It runs fastlane `ios appstore_prepare` (or `appstore_state`) with the release config's key, and:
@@ -146,6 +147,8 @@ It runs fastlane `ios appstore_prepare` (or `appstore_state`) with the release c
 1. Refuses when App Store Connect's editable version is another version string (it never renames one) or is past
    drafting (waiting for review, in review).
 2. Finds the newest `VALID`, unexpired build of the version (`GoodTimeAppStoreBuilds.newest_valid`); none is an error.
+   Internal releases keep adding builds of the same version, so pin the build the screenshots were taken from with
+   `--build <number>` (LKM-969: 1.1.1 ships build 20). A pinned build that is not `VALID` and unexpired is an error.
 3. `upload_to_app_store` with `submit_for_review: false`, `automatic_release: false` (release type **manual**) and
    `skip_binary_upload`: creates or reuses the version, uploads `fastlane/metadata/<locale>/` (name, subtitle,
    description, keywords, What's New, promotional text) for en-US, ru, es-ES and es-MX, and replaces that version's

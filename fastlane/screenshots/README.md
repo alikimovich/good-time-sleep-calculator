@@ -9,12 +9,25 @@ display type by size, order by file name).
 | `<locale>/iphone69-*.png` | iPhone 6.9" (iPhone 17 Pro Max), `APP_IPHONE_67` | 1320×2868 |
 | `<locale>/ipad13-*.png` | iPad 13" (iPad Pro 13-inch M5), `APP_IPAD_PRO_3GEN_129` | 2064×2752 |
 
-Each set: 1 the intro, 2 Wake Up's times, 3 Settings with the Sunrise tone, 4 Bed Time with an alarm set. Locales:
+The capture script produces 1 the intro, 2 Wake Up's times, 3 Settings with the Sunrise tone, 4 Bed Time with an alarm set. Locales:
 en-US, ru, es-ES, es-MX; the app and the simulator's language and region are the locale's.
+
+**Freshness.** Retake the set when a release changes what a shot shows, from the commit of the build the
+App Store version ships: check out that commit's `exact-app/` (`git checkout <commit> -- exact-app`), run the
+script, then restore (`git checkout HEAD -- exact-app`). `--settings-only` retakes only shot 3.
+The 1.1.1 set (LKM-969) is taken from build 20's commit `fd7235f`, whose Settings shows a “Choose a song” row:
+“Choose a song” (en-US), “Выбрать песню” (ru), “Elegir una canción” (es-ES and es-MX). The drive stops before
+the music library opens, so no library, real or synthetic, is in any shot. Later commits moved that choice into
+the Sound menu; a version with such a build needs the set retaken from its commit.
+After a retake, run `scripts/appstore-prepare --build <that build>` (1.1.1: `--build 20`) and confirm four
+screenshots per display type in each locale and that build in the read-back.
 
 How they are made, so nothing in them claims more than the app does:
 
 - The drive's clock starts on Monday 23 November 2026 at 10:47 PM (UTC), so every set shows the same times.
+  The status bar reads 9:41; the iPad's also shows the day of capture in the locale's format. Retake a whole
+  set together so every iPad shot shows the same date (`--settings-only` would mix two dates). simctl can pin
+  a date with an ISO `--time`, but then writes it in English, so the script does not.
 - The alarm is the native module's fixture (`GoodTimeAlarmFixture authorized`): the app's real UI for a set alarm,
   with nothing scheduled in AlarmKit. Alarms need iOS 26 or later, which the description says.
 - The iPad is in iPadOS's default windowed-apps mode: its status bar names the app and the window's corner shows

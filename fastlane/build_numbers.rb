@@ -61,8 +61,10 @@ module GoodTimeAppStoreBuilds
   end
 
   # builds respond to version (the build number), processing_state and expired. The VALID, unexpired
-  # build with the highest number, or nil.
-  def self.newest_valid(builds)
-    builds.select { |b| b.processing_state == "VALID" && !b.expired }.max_by { |b| b.version.to_s.to_i }
+  # build with the highest number, or nil. With number (LKM-969), only that build, if it is VALID and unexpired.
+  def self.newest_valid(builds, number = nil)
+    valid = builds.select { |b| b.processing_state == "VALID" && !b.expired }
+    valid = valid.select { |b| b.version.to_s == number.to_s } unless number.nil? || number.to_s.empty?
+    valid.max_by { |b| b.version.to_s.to_i }
   end
 end

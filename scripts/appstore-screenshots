@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # LKM-771: the App Store screenshots of the Exact app, from the iOS Simulator, into fastlane/screenshots/<locale>/.
-#   scripts/appstore-screenshots [<locale> …]     # default: en-US ru es-ES es-MX
+#   scripts/appstore-screenshots [--settings-only] [<locale> …]     # default: en-US ru es-ES es-MX
 # Two simulators (created on first use, iOS 27.2): "GT Shots iPhone 69" (iPhone 17 Pro Max, 6.9", 1320×2868) and
 # "GT Shots iPad 13" (iPad Pro 13-inch M5, 2064×2752). Status bar 9:41, full battery, light appearance, the
 # simulator's language and region set to the locale's. The iPad is in iPadOS's default windowed-apps mode: its
@@ -13,9 +13,20 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 BUNDLE="com.alikimovich.good-time-to-sleep"
 RUNTIME="com.apple.CoreSimulator.SimRuntime.iOS-27-2"
-OUT="$ROOT/fastlane/screenshots"
+settings_only=0
+if [[ ${1:-} == --settings-only ]]; then
+  settings_only=1
+  shift
+fi
 locales=("$@")
 [[ ${#locales[@]} -gt 0 ]] || locales=(en-US ru es-ES es-MX)
+for locale in "${locales[@]}"; do
+  case "$locale" in en-US|ru|es-ES|es-MX) ;; *) fail "unknown locale: $locale" ;; esac
+done
+
+# Publish only after every requested capture succeeds.
+OUT="$(mktemp -d "$ROOT/.shots.XXXXXX")"
+trap 'rm -rf "$OUT"' EXIT
 export CARGO_TARGET_DIR="$IOS_TARGET_DIR"
 EPOCH="${GT_SHOTS_EPOCH:-2026-11-23T22:47:00Z}"
 TIME_ZONE="${GT_SHOTS_TIME_ZONE:-UTC}"
@@ -23,10 +34,10 @@ TIME_ZONE="${GT_SHOTS_TIME_ZONE:-UTC}"
 # udid <name> <device type>: the simulator, created if missing, booted.
 udid() {
   local id
-  id="$(xcrun simctl list devices -j | jq -r --arg n "$1" '[.devices[][] | select(.name == $n and .isAvailable)][0].udid // empty')"
-  [[ -n "$id" ]] || id="$(xcrun simctl create "$1" "$2" "$RUNTIME")"
+  id="$(xcrun simctl list devices -j | jq -r --arg n "$1" '[.devices[][] | select(.name == $n and .isAvailable)][0].udid // empty')" || exit 1
+  [[ -n "$id" ]] || id="$(xcrun simctl create "$1" "$2" "$RUNTIME")" || exit 1
   xcrun simctl boot "$id" 2>/dev/null || true
-  xcrun simctl bootstatus "$id" -b >/dev/null
+  xcrun simctl bootstatus "$id" -b >/dev/null || exit 1
   echo "$id"
 }
 
@@ -42,6 +53,8 @@ system_locale() { # system_locale <udid> <language> <region>
   xcrun simctl shutdown "$id"
   xcrun simctl boot "$id"
   xcrun simctl bootstatus "$id" -b >/dev/null
+  # Right after a boot the iPhone's Dynamic Island can still show a system activity (a black pill in shot 1).
+  sleep "${GT_SHOTS_BOOT_SETTLE:-20}"
 }
 
 shoot() { # shoot <udid> <sim name> <prefix> <locale> <pixels a point>
@@ -50,19 +63,25 @@ shoot() { # shoot <udid> <sim name> <prefix> <locale> <pixels a point>
   local tag; tag="$(tag_of "$locale")"
   system_locale "$id" "$tag" "${tag/-/_}"
   xcrun simctl ui "$id" appearance light
+  # The iPad's status bar also shows the day of capture, in the locale's format. An ISO --time would pin it,
+  # but simctl then writes it in English (and, combined with other flags, with the wrong weekday).
   xcrun simctl status_bar "$id" override --time 9:41 --batteryState discharging --batteryLevel 100 \
     --cellularMode active --cellularBars 4 --wifiMode active --wifiBars 3 --dataNetwork wifi
   xcrun simctl spawn "$id" defaults write "$BUNDLE" GoodTimeAlarmFixture authorized
   step "$locale on $sim"
-  rm -f "$dir/$prefix"-*.png
+  local drive=("clock data" "clock settle")
+  if (( ! settings_only )); then drive+=("screenshot $dir/$prefix-1-intro.png display"); fi
+  drive+=("tap intro-continue" "clock data" "clock +400" "clock settle")
+  if (( ! settings_only )); then drive+=("screenshot $dir/$prefix-2-wakeup.png display"); fi
+  drive+=("tap wakeup-settings" "clock settle" "type settings-alarm-sound sunrise" "clock data" "clock settle"
+    "layout settings-alarm-song" "screenshot $dir/$prefix-3-settings.png display")
+  if (( ! settings_only )); then
+    drive+=(back "clock settle" "tap tab-bedtime" "clock data" "tap bedtime-alarm" "clock +500" "clock data"
+      "clock +400" "clock settle" "screenshot $dir/$prefix-4-bedtime-alarm.png display")
+  fi
   (cd "$APP_DIR" && EXACT_SIM="$sim" bun exact.mjs agent ios --reset-storage --scale "$scale" \
-    --locale "$tag" --epoch "$EPOCH" --time-zone "$TIME_ZONE" \
-    "clock data" "clock settle" "screenshot $dir/${prefix}-1-intro.png display" \
-    "tap intro-continue" "clock data" "clock +400" "clock settle" "screenshot $dir/${prefix}-2-wakeup.png display" \
-    "tap wakeup-settings" "clock settle" "type settings-alarm-sound sunrise" "clock data" "clock settle" \
-    "screenshot $dir/${prefix}-3-settings.png display" \
-    back "clock settle" "tap tab-bedtime" "clock data" "tap bedtime-alarm" "clock +500" "clock data" "clock +400" \
-    "clock settle" "screenshot $dir/${prefix}-4-bedtime-alarm.png display")
+    --locale "$tag" --epoch "$EPOCH" --time-zone "$TIME_ZONE" "${drive[@]}")
+  [[ -s "$dir/$prefix-3-settings.png" ]] || fail "missing Settings capture for $locale on $sim"
   xcrun simctl spawn "$id" defaults delete "$BUNDLE" GoodTimeAlarmFixture || true
 }
 
@@ -81,5 +100,13 @@ swift "$ROOT/scripts/appstore-screenshot-probe.swift" "$OUT"/*/*.png
 
 step "sizes"
 for f in "$OUT"/*/*.png; do
-  echo "$(sips -g pixelWidth -g pixelHeight "$f" | awk '/pixel/ {printf "%s ", $2}') ${f#"$ROOT"/}"
+  case "${f##*/}" in iphone69-*) expected=1320x2868 ;; ipad13-*) expected=2064x2752 ;; esac
+  size="$(sips -g pixelWidth -g pixelHeight "$f" | awk '/pixelWidth/ {w=$2} /pixelHeight/ {print w "x" $2}')"
+  [[ "$size" == "$expected" ]] || fail "$f is $size, expected $expected"
+  echo "$size ${f#"$OUT"/}"
+done
+
+for locale in "${locales[@]}"; do
+  mkdir -p "$ROOT/fastlane/screenshots/$locale"
+  mv "$OUT/$locale/"*.png "$ROOT/fastlane/screenshots/$locale/"
 done

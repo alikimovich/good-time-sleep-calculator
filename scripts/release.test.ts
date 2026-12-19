@@ -518,6 +518,30 @@ describe("fastlane", () => {
     expect(pick([["16", "PROCESSING", false]])).toBeNull();
   });
 
+  test("a pinned build number attaches only that build, and only if it is VALID and unexpired", () => {
+    const script = `
+      require "json"
+      require ARGV[0]
+      FakeBuild = Struct.new(:version, :processing_state, :expired)
+      input = JSON.parse(STDIN.read)
+      builds = input["builds"].map { |b| FakeBuild.new(*b) }
+      puts JSON.generate(GoodTimeAppStoreBuilds.newest_valid(builds, input["number"])&.version)
+    `;
+    const pick = (builds: unknown[], number: string | null) => {
+      const proc = Bun.spawnSync(["ruby", "-e", script, join(ROOT, "fastlane", "build_numbers.rb")], {
+        stdin: new TextEncoder().encode(JSON.stringify({ builds, number })),
+      });
+      expect(proc.exitCode).toBe(0);
+      return JSON.parse(proc.stdout.toString());
+    };
+    const builds = [["20", "VALID", false], ["21", "VALID", true], ["22", "PROCESSING", false], ["23", "VALID", false]];
+    expect(pick(builds, "20")).toBe("20");
+    expect(pick(builds, null)).toBe("23");
+    expect(pick(builds, "21")).toBeNull();
+    expect(pick(builds, "22")).toBeNull();
+    expect(pick(builds, "24")).toBeNull();
+  });
+
   test("the paging helper finds the highest build number across pages", () => {
     const script = `
       require "json"
