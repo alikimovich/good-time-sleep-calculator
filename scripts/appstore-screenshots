@@ -53,6 +53,8 @@ system_locale() { # system_locale <udid> <language> <region>
   xcrun simctl shutdown "$id"
   xcrun simctl boot "$id"
   xcrun simctl bootstatus "$id" -b >/dev/null
+  # Right after a boot the iPhone's Dynamic Island can still show a system activity (a black pill in shot 1).
+  sleep "${GT_SHOTS_BOOT_SETTLE:-20}"
 }
 
 shoot() { # shoot <udid> <sim name> <prefix> <locale> <pixels a point>
@@ -61,6 +63,8 @@ shoot() { # shoot <udid> <sim name> <prefix> <locale> <pixels a point>
   local tag; tag="$(tag_of "$locale")"
   system_locale "$id" "$tag" "${tag/-/_}"
   xcrun simctl ui "$id" appearance light
+  # The iPad's status bar also shows the day of capture, in the locale's format. An ISO --time would pin it,
+  # but simctl then writes it in English (and, combined with other flags, with the wrong weekday).
   xcrun simctl status_bar "$id" override --time 9:41 --batteryState discharging --batteryLevel 100 \
     --cellularMode active --cellularBars 4 --wifiMode active --wifiBars 3 --dataNetwork wifi
   xcrun simctl spawn "$id" defaults write "$BUNDLE" GoodTimeAlarmFixture authorized
