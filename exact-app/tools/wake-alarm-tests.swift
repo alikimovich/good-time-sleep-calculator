@@ -377,6 +377,15 @@ let utc = tz("UTC")
                 let ready = await AlarmClip.prepare(retry, from: source, in: directory)
                 check(ready == choice && FileManager.default.isReadableFile(atPath: directory.appending(path: choice.filename).path),
                       "picking again clears the failure and installs the chosen clip")
+
+                // A replacement goes through AVAssetExportSession just like a library URL.
+                let replacement = AlarmSong(id: 2, title: "Deepest Darkness")
+                let selected = await AlarmClip.prepare(replacement, from: source, in: directory)
+                check(selected == replacement, "replacement keeps its own title and has no export error")
+                let exported = try AVAudioFile(forReading: directory.appending(path: selected.filename))
+                check(exported.length > 0 && exported.length <= 25 * 44100, "replacement installs a bounded WAV")
+                let previous = try AVAudioFile(forReading: directory.appending(path: choice.filename))
+                check(previous.length > 0, "replacement preserves the previously scheduled clip")
             }
             let bounded = try AVAudioFile(forReading: url)
             check(bounded.length == 25 * 44100, "long stereo song clipped at 25 seconds")

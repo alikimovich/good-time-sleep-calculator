@@ -1,6 +1,7 @@
 #if os(iOS)
 import AVFoundation
 import MediaPlayer
+import OSLog
 import SwiftUI
 import UIKit
 
@@ -24,7 +25,12 @@ private struct LibrarySong: Identifiable, Sendable {
         guard MPMediaLibrary.authorizationStatus() == .authorized else { return nil }
         let query = MPMediaQuery.songs()
         query.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: id), forProperty: MPMediaItemPropertyPersistentID))
-        return query.items?.first { $0.persistentID == id }
+        if let match = query.items?.first(where: { $0.persistentID == id }) { return match }
+        // Before replacing a scheduled song with a tone, check the same collection
+        // the picker used. Compare the full UInt64 without a predicate conversion.
+        let fallback = MPMediaQuery.songs().items?.first { $0.persistentID == id }
+        AlarmClip.log.notice("Persistent ID predicate missed. Found in picker query: \(fallback != nil)")
+        return fallback
     }
 }
 
@@ -75,6 +81,7 @@ private struct SongList: View {
     }
 
     private func finish(_ song: LibrarySong?) {
+        AlarmClip.log.notice("Picker finished with selection: \(song != nil)")
         preview.stop()
         choose(song)
     }
@@ -96,7 +103,10 @@ private struct SongList: View {
             .contentShape(Rectangle())
         }
         .overlay(alignment: .trailing) {
-            Button { preview.toggle(id: entry.id, url: entry.url) } label: {
+            Button {
+                AlarmClip.log.notice("Picker preview requested, stopping: \(playing)")
+                preview.toggle(id: entry.id, url: entry.url)
+            } label: {
                 Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
                     .font(.title).foregroundStyle(colors.accent)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -170,13 +180,22 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
     }
 
     func problem(_ song: AlarmSong) -> String? {
+        let reason = availabilityProblem(song)
+        if let reason {
+            AlarmClip.log.notice("Library validation failed: \(reason, privacy: .public)")
+        }
+        return reason
+    }
+
+    private func availabilityProblem(_ song: AlarmSong) -> String? {
         guard MPMediaLibrary.authorizationStatus() == .authorized else { return "denied" }
+        if let failure = song.failure { return failure }
         guard let item = LibrarySong.find(song.id) else { return "missing" }
         if item.hasProtectedAsset { return "protected" }
         if item.isCloudItem { return "cloud" }
         let clip = Self.sounds.appending(path: song.filename)
         guard song.available(hasItem: item.assetURL != nil, hasClip: FileManager.default.isReadableFile(atPath: clip.path)) != nil
-        else { return song.failure ?? "unplayable" }
+        else { return "unplayable" }
         return nil
     }
 
@@ -232,7 +251,10 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
         }) else { return "cancelled" }
         // Use the exact asset the row preview used. A second query by persistent
         // ID can fail independently and used to discard the tap and retain the old title.
-        selection = await AlarmClip.prepare(item.song, from: item.url, in: Self.sounds)
+        let replacement = selection?.id != item.id
+        let picked = await AlarmClip.prepare(item.song, from: item.url, in: Self.sounds)
+        selection = picked
+        AlarmClip.log.notice("Saved picker choice. Changed ID: \(replacement), clip ready: \(picked.failure == nil)")
         return "changed"
     }
 

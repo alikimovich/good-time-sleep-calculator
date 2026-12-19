@@ -1,8 +1,11 @@
 import AVFoundation
 import Foundation
 import Combine
+import OSLog
 
 enum AlarmClip {
+    // Keep device diagnostics free of track metadata, persistent IDs and URLs.
+    static let log = Logger(subsystem: "com.alikimovich.good-time-to-sleep", category: "AlarmMusic")
     enum Failure: String, Error { case protected, quiet, format, unplayable }
     static let seconds = 25.0
 
@@ -23,6 +26,9 @@ enum AlarmClip {
                 picked.failure = (error as? Failure ?? .unplayable).rawValue
             }
         }
+        if let failure = picked.failure {
+            log.error("Clip preparation failed: \(failure, privacy: .public)")
+        }
         return picked
     }
 
@@ -30,10 +36,6 @@ enum AlarmClip {
     // unprotected intro, then decode the intermediate file to a PCM WAV.
     @available(iOS 18, macOS 15, *)
     private static func write(from url: URL, to destination: URL) async throws {
-        if url.isFileURL {
-            try convert(url, to: destination)
-            return
-        }
         let asset = AVURLAsset(url: url)
         guard try await !asset.load(.hasProtectedContent) else { throw Failure.protected }
         // AAC purchases can be copied without an encoder. Other formats
@@ -44,13 +46,17 @@ enum AlarmClip {
             let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).m4a")
             defer { try? FileManager.default.removeItem(at: temporary) }
             export.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: seconds, preferredTimescale: 44100))
+            var stage = "export"
             do {
                 try await export.export(to: temporary, as: .m4a)
+                stage = "convert"
                 try convert(temporary, to: destination)
                 return
             } catch Failure.quiet {
                 throw Failure.quiet
             } catch {
+                let code = (error as NSError).code
+                log.error("\(stage, privacy: .public) failed for \(preset, privacy: .public), code \(code)")
                 if preset == AVAssetExportPresetAppleM4A { throw error }
             }
         }
