@@ -45,9 +45,12 @@ GPU canvases). Without it they fall back to Core Image and Core Graphics, which 
 | `scripts/perf` | The performance comparison of the SwiftUI app and the Exact app on an iOS Simulator (`Good Time Perf`, created on first use): first frame, frame times during a scripted journey, memory, size. Writes `perf/results/<date>-simulator.json`. Method and results: [docs/performance.md](docs/performance.md). | ~8 min warm |
 | `scripts/check` | **The Forge check command.** Doctor, `git diff --check`, compiles `app.contract`, type-checks `app.ts` and the unit tests with Exact's pinned `tsc` and build options (`bun tools/typecheck.mjs`), runs the math's unit tests (`bun test tools/`), then builds the app and runs its Contract tests on the web (headless Chromium), on macOS, and on the iOS Simulator `Good Time Check` (created on first use). `--web` skips both native hosts; `GOOD_TIME_CHECK_IOS=0` or `GOOD_TIME_CHECK_MACOS=0` skips one. | ~2 min warm; see Check timings |
 
-Exact binds the native Cargo target to the app path. Both Apple hosts reuse `exact-app/target/native-check`
-in linked worktrees and `~/.cache/good-time/exact-target` in the main checkout (`GOOD_TIME_IOS_TARGET`
-overrides). Allow for a cold build in a new worktree.
+Exact binds a native Cargo target to one app path. In linked worktrees, `scripts/check` uses numbered
+targets under `~/.cache/good-time/native-check/` for both Apple hosts. Selection runs under macOS `lockf`
+and reserves the target through Exact's `claimTargetCrates`. A live worktree keeps its target. Once the
+owning app is gone, a fresh worktree can reuse its compiled dependencies. Allow for a cold build on the
+first use of each slot or after a toolchain change. The main checkout uses `~/.cache/good-time/exact-target`.
+`GOOD_TIME_IOS_TARGET` overrides either default. The manual commands below use a worktree-local target.
 
 ## Build, run and test the Exact app
 

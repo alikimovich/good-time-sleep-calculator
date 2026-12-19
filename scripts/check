@@ -56,6 +56,15 @@ t=$(date +%s)
 bun exact.mjs test web
 echo "web: $(since "$t") s"
 
+# Keep native dependencies warm across Forge worktrees. Only slot selection
+# needs a lock. Exact holds the claim until the owning app goes away.
+if [[ ( "$macos" == "1" || "$ios" == "1" ) && -f "$ROOT/.git" && -z "${GOOD_TIME_IOS_TARGET:-}" ]]; then
+  pool="$HOME/.cache/good-time/native-check"
+  mkdir -p "$pool"
+  IOS_TARGET_DIR="$(lockf -k "$pool/select.lock" "$BUN" "$ROOT/scripts/check-target.mjs" "$pool" "$APP_DIR")"
+  echo "Native check target: $IOS_TARGET_DIR"
+fi
+
 if [[ "$macos" == "1" ]]; then
   step "macOS: build and run the Contract tests"
   t=$(date +%s)
