@@ -41,6 +41,7 @@ shape AlarmView
   sound: string
   song: string
   songPlayable: bool
+  songProblem: string
   scheduledSong: string
 
 shape MusicResult
@@ -361,11 +362,26 @@ component GoodTime
                             text t("alarm.preview") color="AccentColor"
                         if musicError == "empty"
                           text t("alarm.music_empty") role="alert"
-                        if musicError != "" and musicError != "empty"
-                          text (musicError == "denied" ? t("alarm.music_denied") : t("alarm.music_failed")) role="alert"
-                          if musicError == "denied"
-                            button press=openAppSettings
-                              text t("alarm.open_settings")
+                        else if musicError == "denied" or alarm.songProblem == "denied"
+                          text t("alarm.music_denied") role="alert"
+                          button press=openAppSettings
+                            text t("alarm.open_settings")
+                        else if musicError == "failed"
+                          text t("alarm.music_failed") role="alert"
+                        else if alarm.songProblem == "cloud"
+                          text t("alarm.music_cloud") role="alert"
+                        else if alarm.songProblem == "protected"
+                          text t("alarm.music_protected") role="alert"
+                        else if alarm.songProblem == "missing"
+                          text t("alarm.music_missing") role="alert"
+                        else if alarm.songProblem == "quiet"
+                          text t("alarm.music_quiet") role="alert"
+                        else if alarm.songProblem == "format"
+                          text t("alarm.music_format") role="alert"
+                        else if alarm.songProblem != ""
+                          text t("alarm.music_unplayable") role="alert"
+                        if alarm.song != "" and ((not alarm.scheduled and not alarm.songPlayable) or (alarm.scheduled and alarm.scheduledSong == ""))
+                          text t("alarm.music_tone", sound=toneName(alarm.scheduled ? alarm.sound : alarmSound))
                       footer
                         // A sound change that could not re-set a scheduled alarm says so beside the picker.
                         text (not alarm.available ? t("alarm.unsupported") : ((alarmError or alarm.showError) ? `${t("alarm.failed")} ${t("alarm.settings_hint")}` : t("alarm.settings_hint")))
@@ -462,9 +478,8 @@ component AlarmStatus
                 image "symbol:icon.alarm" color="gt.highlight" aria-hidden=true
                 text t("alarm.scheduled", date=alarm.label) font-size="1rem" font-weight=600 color="gt.highlight" flex=1
                   testId=`${prefix}-alarm-scheduled`
-              if alarm.scheduledSong != "" or alarm.song == ""
-                text t("alarm.sound_of", sound=(alarm.scheduledSong != "" ? alarm.scheduledSong : toneName(alarm.sound))) font-size="0.9375rem" color="gt.text2"
-                  testId=`${prefix}-alarm-sound-scheduled`
+              text t("alarm.sound_of", sound=(alarm.scheduledSong != "" ? alarm.scheduledSong : toneName(alarm.sound))) font-size="0.9375rem" color="gt.text2"
+                testId=`${prefix}-alarm-sound-scheduled`
               text t("alarm.owned") font-size="0.8125rem" color="gt.text3"
               button press=cancel disabled=busy testId=`${prefix}-alarm-cancel`
                 text t("alarm.cancel")

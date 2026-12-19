@@ -1,6 +1,7 @@
 #if os(iOS)
 import AVFoundation
 import MediaPlayer
+import OSLog
 import SwiftUI
 import UIKit
 
@@ -20,11 +21,16 @@ private struct LibrarySong: Identifiable, Sendable {
         url = asset
     }
 
-    static func find(_ id: UInt64) -> LibrarySong? {
+    static func find(_ id: UInt64) -> MPMediaItem? {
         guard MPMediaLibrary.authorizationStatus() == .authorized else { return nil }
         let query = MPMediaQuery.songs()
         query.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: id), forProperty: MPMediaItemPropertyPersistentID))
-        return query.items?.first.flatMap(LibrarySong.init)
+        if let match = query.items?.first(where: { $0.persistentID == id }) { return match }
+        // Before replacing a scheduled song with a tone, check the same collection
+        // the picker used. Compare the full UInt64 without a predicate conversion.
+        let fallback = MPMediaQuery.songs().items?.first { $0.persistentID == id }
+        AlarmClip.log.notice("Persistent ID predicate missed. Found in picker query: \(fallback != nil)")
+        return fallback
     }
 }
 
@@ -75,27 +81,32 @@ private struct SongList: View {
     }
 
     private func finish(_ song: LibrarySong?) {
+        AlarmClip.log.notice("Picker finished with selection: \(song != nil)")
         preview.stop()
         choose(song)
     }
 
     private func row(_ entry: LibrarySong) -> some View {
         let playing = preview.active == entry.id
-        return HStack(spacing: 8) {
-            Button { finish(entry) } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: entry.song.title).font(.body.weight(.medium))
-                    if !entry.artist.isEmpty {
-                        Text(verbatim: entry.artist).font(.subheadline).foregroundStyle(colors.text3)
-                    }
+        return Button { finish(entry) } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: entry.song.title).font(.body.weight(.medium))
+                if !entry.artist.isEmpty {
+                    Text(verbatim: entry.artist).font(.subheadline).foregroundStyle(colors.text3)
                 }
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.vertical, 12)
-                .padding(.leading, 16)
-                .contentShape(Rectangle())
             }
-            Button { preview.toggle(id: entry.id, url: entry.url) } label: {
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.vertical, 12)
+            .padding(.leading, 16)
+            .padding(.trailing, 60)
+            .contentShape(Rectangle())
+        }
+        .overlay(alignment: .trailing) {
+            Button {
+                AlarmClip.log.notice("Picker preview requested, stopping: \(playing)")
+                preview.toggle(id: entry.id, url: entry.url)
+            } label: {
                 Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
                     .font(.title).foregroundStyle(colors.accent)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -168,9 +179,30 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
         set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: key) }
     }
 
+    func problem(_ song: AlarmSong) -> String? {
+        let reason = availabilityProblem(song)
+        if let reason {
+            AlarmClip.log.notice("Library validation failed: \(reason, privacy: .public)")
+        }
+        return reason
+    }
+
+    private func availabilityProblem(_ song: AlarmSong) -> String? {
+        guard MPMediaLibrary.authorizationStatus() == .authorized else { return "denied" }
+        // Access or download state can change between listing and export.
+        // Prefer the current library reason over a generic conversion error.
+        guard let item = LibrarySong.find(song.id) else { return "missing" }
+        if item.hasProtectedAsset { return "protected" }
+        if item.isCloudItem { return "cloud" }
+        if let failure = song.failure { return failure }
+        let clip = Self.sounds.appending(path: song.filename)
+        guard song.available(hasItem: item.assetURL != nil, hasClip: FileManager.default.isReadableFile(atPath: clip.path)) != nil
+        else { return "unplayable" }
+        return nil
+    }
+
     func available(_ song: AlarmSong) -> AlarmSong? {
-        return song.available(hasItem: LibrarySong.find(song.id) != nil,
-                              hasClip: FileManager.default.isReadableFile(atPath: Self.sounds.appending(path: song.filename).path))
+        problem(song) == nil ? song : nil
     }
 
     func stopPreview() {
@@ -180,11 +212,20 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
 
     func previewSong() -> Bool {
         stopPreview()
-        guard let song = selection.flatMap(available),
-              let player = try? AVAudioPlayer(contentsOf: Self.sounds.appending(path: song.filename)),
-              player.play() else { return false }
-        preview = player
-        return true
+        guard let song = selection.flatMap(available) else { return false }
+        do {
+            let player = try AVAudioPlayer(contentsOf: Self.sounds.appending(path: song.filename))
+            guard player.play() else {
+                AlarmClip.log.error("Saved clip preview could not start")
+                return false
+            }
+            preview = player
+            AlarmClip.log.notice("Saved clip preview started")
+            return true
+        } catch {
+            AlarmClip.log.error("Saved clip preview failed to open, code \((error as NSError).code)")
+            return false
+        }
     }
 
     // Never remove the file of an alarm that survived a failed replacement.
@@ -219,14 +260,19 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
             pending = continuation
             presenter.present(picker, animated: true)
         }) else { return "cancelled" }
-        guard let current = LibrarySong.find(item.id) else { return "failed" }
-        do {
-            try await AlarmClip.write(from: current.url, to: Self.sounds.appending(path: current.song.filename))
-            selection = current.song
-            return "changed"
-        } catch {
+        // Use the exact asset the row preview used. A second query by persistent
+        // ID can fail independently and used to discard the tap and retain the old title.
+        let previous = selection
+        let replacing = previous != nil && previous?.id != item.id
+        AlarmClip.log.notice("Preparing picker choice. Replacing saved song: \(replacing), had selection: \(previous != nil)")
+        let picked = await AlarmClip.prepare(item.song, from: item.url, in: Self.sounds)
+        selection = picked
+        guard selection == picked else {
+            AlarmClip.log.error("Picker choice did not persist")
             return "failed"
         }
+        AlarmClip.log.notice("Saved picker choice. Clip ready: \(picked.failure == nil)")
+        return "changed"
     }
 
     private func finish(_ item: LibrarySong?) {

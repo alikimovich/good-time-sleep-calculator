@@ -359,9 +359,40 @@ let utc = tz("UTC")
                 let previous = try AVAudioFile(forReading: url)
                 check(previous.length == clip.length, "silent intro rejected without replacing the prior clip")
             }
+            let directory = url.deletingPathExtension()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let choice = AlarmSong(id: UInt64.max, title: "Double Vision")
+            if #available(macOS 15, *) {
+                let failed = await AlarmClip.prepare(choice, from: source, in: directory)
+                let saved = try JSONDecoder().decode(AlarmSong.self, from: JSONEncoder().encode(failed))
+                check(saved.title == choice.title && saved.failure == "quiet", "failed pick persists the new title and reason")
+                check(saved.available(hasItem: true, hasClip: true) == nil, "failed pick cannot schedule a stale clip")
+            }
             for i in 0..<44100 { audio.floatChannelData![1][i] = 0.5 * sin(Float(i) * 0.1) }
             try writeSource()
             try AlarmClip.convert(source, to: url)
+            if #available(macOS 15, *) {
+                var retry = choice
+                retry.failure = "quiet"
+                let ready = await AlarmClip.prepare(retry, from: source, in: directory)
+                check(ready == choice && FileManager.default.isReadableFile(atPath: directory.appending(path: choice.filename).path),
+                      "picking again clears the failure and installs the chosen clip")
+
+                // A replacement goes through AVAssetExportSession just like a library URL.
+                let replacement = AlarmSong(id: 2, title: "Deepest Darkness")
+                // The asset can disappear between the library query and the tap.
+                let missing = directory.appending(path: "removed.m4a")
+                let unavailable = await AlarmClip.prepare(replacement, from: missing, in: directory)
+                check(unavailable.id == replacement.id && unavailable.title == replacement.title &&
+                      unavailable.failure != nil && unavailable.available(hasItem: false, hasClip: false) == nil,
+                      "inaccessible replacement keeps the tapped song and falls back to a tone")
+                let selected = await AlarmClip.prepare(replacement, from: source, in: directory)
+                check(selected == replacement, "replacement keeps its own title and has no export error")
+                let exported = try AVAudioFile(forReading: directory.appending(path: selected.filename))
+                check(exported.length > 0 && exported.length <= 25 * 44100, "replacement installs a bounded WAV")
+                let previous = try AVAudioFile(forReading: directory.appending(path: choice.filename))
+                check(previous.length > 0, "replacement preserves the previously scheduled clip")
+            }
             let bounded = try AVAudioFile(forReading: url)
             check(bounded.length == 25 * 44100, "long stereo song clipped at 25 seconds")
         } catch { check(false, "clip export failed: \(error)") }

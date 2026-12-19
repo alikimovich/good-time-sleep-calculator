@@ -117,6 +117,7 @@ export interface AlarmReply {
   sound?: string;
   song?: string;
   songPlayable?: boolean;
+  songProblem?: string;
   scheduledSong?: string;
   result?: string;
 }
@@ -155,7 +156,8 @@ export function alarmView(reply: Partial<AlarmReply> | null | undefined, locale:
     error: String(r.error ?? ''),
     showError: alarmErrorShown(String(r.error ?? ''), String(r.auth)),
     song: r.song ?? '',
-    songPlayable: Boolean(r.song && r.songPlayable),
+    songPlayable: Boolean(r.song && r.songPlayable && !r.songProblem),
+    songProblem: r.song ? r.songProblem || (r.songPlayable ? '' : 'unplayable') : '',
     scheduledSong: scheduled ? r.scheduledSong ?? '' : '',
     sound: scheduled ? alarmSound(r.sound) : '',
   };

@@ -48,7 +48,14 @@
   "alarm.pick_song": "Elegir una canción",
   "alarm.music_empty": "No hay canciones disponibles. Solo puedes usar canciones descargadas sin protección.",
   "alarm.music_denied": "Permite el acceso a tu biblioteca musical en Ajustes para elegir una canción.",
-  "alarm.music_failed": "No se pudo cargar la canción. Elige otra o usa un tono.",
+  "alarm.music_failed": "No se pudo elegir una canción. Vuelve a abrir la biblioteca.",
+  "alarm.music_cloud": "Descarga la canción en Música y vuelve a elegirla.",
+  "alarm.music_protected": "Esta canción está protegida contra copias y no se puede usar como alarma.",
+  "alarm.music_missing": "Esta canción ya no está en tu biblioteca.",
+  "alarm.music_quiet": "El inicio de esta canción es demasiado silencioso para una alarma.",
+  "alarm.music_format": "Good Time no puede usar este formato de audio como alarma.",
+  "alarm.music_unplayable": "No se pudo crear un sonido de alarma con esta canción.",
+  "alarm.music_tone": "Tono de alarma: {sound}",
   "settings.section.alarm": "Alarma",
   "alarm.settings_hint": "Toca el botón de alarma junto a una hora de despertar."
 }
