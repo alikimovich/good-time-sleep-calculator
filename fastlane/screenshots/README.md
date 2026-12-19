@@ -13,9 +13,10 @@ The capture script produces 1 the intro, 2 Wake Up's times, 3 Settings with the 
 en-US, ru, es-ES, es-MX; the app and the simulator's language and region are the locale's.
 
 The initial 1.1.1 draft reuses shots 1, 2 and 4. Shot 3 from 1.1.0 predates “Choose a song” and is omitted.
-To restore it, run `scripts/appstore-screenshots` on a Mac with CoreSimulator access. Check that Settings shows
-the localized song button in all eight sets before rerunning `scripts/appstore-prepare`. The agent skips the
-real library picker, so the capture never needs a personal music library.
+Run `scripts/appstore-screenshots --settings-only` with CoreSimulator access to replace just shot 3.
+The drive stops before opening the music library. Check both sizes in each locale for “Choose a song” (en-US),
+“Выбрать песню” (ru) or “Elegir una canción” (es-ES and es-MX). Then run `scripts/appstore-prepare` and
+confirm four screenshots per display type in each locale.
 
 How they are made, so nothing in them claims more than the app does:
 
