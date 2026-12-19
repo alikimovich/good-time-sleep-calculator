@@ -380,6 +380,12 @@ let utc = tz("UTC")
 
                 // A replacement goes through AVAssetExportSession just like a library URL.
                 let replacement = AlarmSong(id: 2, title: "Deepest Darkness")
+                // The asset can disappear between the library query and the tap.
+                let missing = directory.appending(path: "removed.m4a")
+                let unavailable = await AlarmClip.prepare(replacement, from: missing, in: directory)
+                check(unavailable.id == replacement.id && unavailable.title == replacement.title &&
+                      unavailable.failure != nil && unavailable.available(hasItem: false, hasClip: false) == nil,
+                      "inaccessible replacement keeps the tapped song and falls back to a tone")
                 let selected = await AlarmClip.prepare(replacement, from: source, in: directory)
                 check(selected == replacement, "replacement keeps its own title and has no export error")
                 let exported = try AVAudioFile(forReading: directory.appending(path: selected.filename))

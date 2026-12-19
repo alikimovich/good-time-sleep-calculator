@@ -37,12 +37,20 @@ enum AlarmClip {
     @available(iOS 18, macOS 15, *)
     private static func write(from url: URL, to destination: URL) async throws {
         let asset = AVURLAsset(url: url)
-        guard try await !asset.load(.hasProtectedContent) else { throw Failure.protected }
+        do {
+            guard try await !asset.load(.hasProtectedContent) else { throw Failure.protected }
+        } catch {
+            log.error("Picker asset protection check failed, code \((error as NSError).code)")
+            throw error
+        }
         // AAC purchases can be copied without an encoder. Other formats
         // (including MP3) may require the Apple M4A preset.
         for preset in [AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A] {
             guard let export = AVAssetExportSession(asset: asset, presetName: preset),
-                  export.supportedFileTypes.contains(.m4a) else { continue }
+                  export.supportedFileTypes.contains(.m4a) else {
+                log.notice("Picker asset does not support M4A with \(preset, privacy: .public)")
+                continue
+            }
             let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).m4a")
             defer { try? FileManager.default.removeItem(at: temporary) }
             export.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: seconds, preferredTimescale: 44100))
@@ -118,13 +126,21 @@ final class SongPreview: ObservableObject {
         // End, interruption or failure. A late callback must never stop a newer preview.
         observation = next.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] source, _ in
             Task { @MainActor in
-                guard let self, self.player === source, source.timeControlStatus == .paused else { return }
-                self.stop()
+                guard let self, self.player === source else { return }
+                if source.timeControlStatus == .playing {
+                    AlarmClip.log.notice("Library preview playing")
+                } else if source.timeControlStatus == .paused {
+                    if let error = source.currentItem?.error ?? source.error {
+                        AlarmClip.log.error("Library preview failed, code \((error as NSError).code)")
+                    }
+                    self.stop()
+                }
             }
         }
     }
 
     func stop() {
+        if active != nil { AlarmClip.log.notice("Library preview stopped") }
         observation = nil
         player?.pause()
         player = nil

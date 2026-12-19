@@ -189,10 +189,12 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
 
     private func availabilityProblem(_ song: AlarmSong) -> String? {
         guard MPMediaLibrary.authorizationStatus() == .authorized else { return "denied" }
-        if let failure = song.failure { return failure }
+        // Access or download state can change between listing and export.
+        // Prefer the current library reason over a generic conversion error.
         guard let item = LibrarySong.find(song.id) else { return "missing" }
         if item.hasProtectedAsset { return "protected" }
         if item.isCloudItem { return "cloud" }
+        if let failure = song.failure { return failure }
         let clip = Self.sounds.appending(path: song.filename)
         guard song.available(hasItem: item.assetURL != nil, hasClip: FileManager.default.isReadableFile(atPath: clip.path)) != nil
         else { return "unplayable" }
@@ -210,11 +212,20 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
 
     func previewSong() -> Bool {
         stopPreview()
-        guard let song = selection.flatMap(available),
-              let player = try? AVAudioPlayer(contentsOf: Self.sounds.appending(path: song.filename)),
-              player.play() else { return false }
-        preview = player
-        return true
+        guard let song = selection.flatMap(available) else { return false }
+        do {
+            let player = try AVAudioPlayer(contentsOf: Self.sounds.appending(path: song.filename))
+            guard player.play() else {
+                AlarmClip.log.error("Saved clip preview could not start")
+                return false
+            }
+            preview = player
+            AlarmClip.log.notice("Saved clip preview started")
+            return true
+        } catch {
+            AlarmClip.log.error("Saved clip preview failed to open, code \((error as NSError).code)")
+            return false
+        }
     }
 
     // Never remove the file of an alarm that survived a failed replacement.
@@ -251,10 +262,16 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
         }) else { return "cancelled" }
         // Use the exact asset the row preview used. A second query by persistent
         // ID can fail independently and used to discard the tap and retain the old title.
-        let replacement = selection?.id != item.id
+        let previous = selection
+        let replacing = previous != nil && previous?.id != item.id
+        AlarmClip.log.notice("Preparing picker choice. Replacing saved song: \(replacing), had selection: \(previous != nil)")
         let picked = await AlarmClip.prepare(item.song, from: item.url, in: Self.sounds)
         selection = picked
-        AlarmClip.log.notice("Saved picker choice. Changed ID: \(replacement), clip ready: \(picked.failure == nil)")
+        guard selection == picked else {
+            AlarmClip.log.error("Picker choice did not persist")
+            return "failed"
+        }
+        AlarmClip.log.notice("Saved picker choice. Clip ready: \(picked.failure == nil)")
         return "changed"
     }
 
