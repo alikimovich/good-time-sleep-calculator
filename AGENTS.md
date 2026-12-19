@@ -45,9 +45,12 @@ GPU canvases). Without it they fall back to Core Image and Core Graphics, which 
 | `scripts/perf` | The performance comparison of the SwiftUI app and the Exact app on an iOS Simulator (`Good Time Perf`, created on first use): first frame, frame times during a scripted journey, memory, size. Writes `perf/results/<date>-simulator.json`. Method and results: [docs/performance.md](docs/performance.md). | ~8 min warm |
 | `scripts/check` | **The Forge check command.** Doctor, `git diff --check`, compiles `app.contract`, type-checks `app.ts` and the unit tests with Exact's pinned `tsc` and build options (`bun tools/typecheck.mjs`), runs the math's unit tests (`bun test tools/`), then builds the app and runs its Contract tests on the web (headless Chromium), on macOS, and on the iOS Simulator `Good Time Check` (created on first use). `--web` skips both native hosts; `GOOD_TIME_CHECK_IOS=0` or `GOOD_TIME_CHECK_MACOS=0` skips one. | ~2 min warm; see Check timings |
 
-Exact binds the native Cargo target to the app path. Both Apple hosts reuse `exact-app/target/native-check`
-in linked worktrees and `~/.cache/good-time/exact-target` in the main checkout (`GOOD_TIME_IOS_TARGET`
-overrides). Allow for a cold build in a new worktree.
+Exact binds a native Cargo target to one app path. In linked worktrees, `scripts/check` uses numbered
+targets under `~/.cache/good-time/native-check/` for both Apple hosts. Selection runs under macOS `lockf`
+and reserves the target through Exact's `claimTargetCrates`. A live worktree keeps its target. Once the
+owning app is gone, a fresh worktree can reuse its compiled dependencies. Allow for a cold build on the
+first use of each slot or after a toolchain change. The main checkout uses `~/.cache/good-time/exact-target`.
+`GOOD_TIME_IOS_TARGET` overrides either default. The manual commands below use a worktree-local target.
 
 ## Build, run and test the Exact app
 
@@ -121,3 +124,37 @@ identifiers and paths) and the App Store profile it names: see [docs/release.md]
 Both run from the task worktree's root. `scripts/setup` is idempotent and needs the network only when something
 is missing. The pinned Bun is `/Users/panda/.bun-1.4.2/bin/bun`; the scripts put it first on `PATH` themselves, so
 Forge needs no environment changes.
+
+### Proposed Forge verification split (LKM-978)
+
+Replace only `good-time.verification` in Forge with the following block. Keep
+`check: scripts/check` as the full default until the policy is installed.
+
+```yaml
+verification:
+  fast: scripts/check --web
+  fast_native: true
+  focused:
+    - name: native
+      command: scripts/check --native
+      native: true
+      paths: ["exact-app/**", "exact.pin", "scripts/**"]
+  fast_only: ["AGENTS.md", "docs/**", "exact-app/tools/*.test.ts"]
+  config_paths: ["scripts/check", "scripts/check-target.mjs", "scripts/lib.sh", "exact.pin", "exact-app/app.json"]
+  comprehensive: {owner: publish, command: scripts/check, native: true}
+  budget: {fast_minutes: 6, test_growth: 1.3}
+```
+
+The fast command includes the Swift unit executable, hence `fast_native`.
+Forge runs the focused command after fast in the same checkout. It runs both Apple
+hosts without repeating the fast steps. Changes to app code, native modules,
+Contract tests, build scripts and unknown paths still exercise both hosts during
+review. The publish gate runs the entire check even for documentation changes.
+
+LKM-978 round 1 took 668.8 s. The Forge receipt and Exact's
+`.exact/commands.jsonl` place the start of macOS about 40 s into that run
+(web 29.6 s), followed by macOS 341.2 s, simulator setup about 10 s and iOS
+277.0 s. The separate warm `--web` check took 39.5 s (web 30.6 s) with a
+worktree-local Cargo target and single-process Chromium in the sandbox.
+The split moves roughly 629 s to focused verification on that workload.
+It does not reduce the cost of the full publish check.
