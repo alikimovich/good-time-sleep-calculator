@@ -84,7 +84,6 @@ final class GoodTimeModule: ExactModule {
         let title = (request["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Wake up"
         let stop = (request["stop"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Stop"
         let sound = WakeAlarmSound.normalized(request["sound"] as? String)
-        let pickerTitle = request["pickerTitle"] as? String ?? ""
         let agentNow = (request["now"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
         Task { @MainActor in
             let controller = self.alarm()
@@ -105,7 +104,7 @@ final class GoodTimeModule: ExactModule {
                         self.music.selection = nil
                         result = "changed"
                     } else {
-                        result = await self.music.pick(title: pickerTitle)
+                        result = await self.music.pick(labels: SongLabels(request))
                     }
                     self.music.prune(keeping: controller.store.record?.song)
                     reply.send(["result": result])

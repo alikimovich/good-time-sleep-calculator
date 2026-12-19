@@ -43,6 +43,8 @@
   "alarm.preview_of": "Escuchar {sound}",
   "alarm.sound_of": "Sonido: {sound}",
   "purpose.music": "Good Time accede a tu biblioteca musical para reproducir la canción que elijas para la alarma.",
+  "alarm.search": "Buscar",
+  "alarm.close": "Cerrar",
   "alarm.pick_song": "Elegir una canción",
   "alarm.music_empty": "No hay canciones disponibles. Solo puedes usar canciones descargadas sin protección.",
   "alarm.music_denied": "Permite el acceso a tu biblioteca musical en Ajustes para elegir una canción.",
