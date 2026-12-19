@@ -124,3 +124,37 @@ identifiers and paths) and the App Store profile it names: see [docs/release.md]
 Both run from the task worktree's root. `scripts/setup` is idempotent and needs the network only when something
 is missing. The pinned Bun is `/Users/panda/.bun-1.4.2/bin/bun`; the scripts put it first on `PATH` themselves, so
 Forge needs no environment changes.
+
+### Proposed Forge verification split (LKM-978)
+
+Replace only `good-time.verification` in Forge with the following block. Keep
+`check: scripts/check` as the full default until the policy is installed.
+
+```yaml
+verification:
+  fast: scripts/check --web
+  fast_native: true
+  focused:
+    - name: native
+      command: scripts/check --native
+      native: true
+      paths: ["exact-app/**", "exact.pin", "scripts/**"]
+  fast_only: ["AGENTS.md", "docs/**", "exact-app/tools/*.test.ts"]
+  config_paths: ["scripts/check", "scripts/check-target.mjs", "scripts/lib.sh", "exact.pin", "exact-app/app.json"]
+  comprehensive: {owner: publish, command: scripts/check, native: true}
+  budget: {fast_minutes: 6, test_growth: 1.3}
+```
+
+The fast command includes the Swift unit executable, hence `fast_native`.
+Forge runs the focused command after fast in the same checkout. It runs both Apple
+hosts without repeating the fast steps. Changes to app code, native modules,
+Contract tests, build scripts and unknown paths still exercise both hosts during
+review. The publish gate runs the entire check even for documentation changes.
+
+LKM-978 round 1 took 668.8 s. The Forge receipt and Exact's
+`.exact/commands.jsonl` place the start of macOS about 40 s into that run
+(web 29.6 s), followed by macOS 341.2 s, simulator setup about 10 s and iOS
+277.0 s. The separate warm `--web` check took 39.5 s (web 30.6 s) with a
+worktree-local Cargo target and single-process Chromium in the sandbox.
+The split moves roughly 629 s to focused verification on that workload.
+It does not reduce the cost of the full publish check.
