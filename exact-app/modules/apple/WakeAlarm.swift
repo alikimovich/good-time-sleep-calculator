@@ -92,6 +92,13 @@ final class GoodTimeModule: ExactModule {
             #if os(iOS)
             if !self.context.agent, #available(iOS 26.0, *) {
                 switch op {
+                case "previewSong":
+                    reply.send(["result": self.music.previewSong() ? "playing" : "failed"])
+                    return
+                case "stopPreview":
+                    self.music.stopPreview()
+                    reply.send(["result": "stopped"])
+                    return
                 case "pickSong", "removeSong":
                     let result: String
                     if op == "removeSong" {
@@ -118,7 +125,9 @@ final class GoodTimeModule: ExactModule {
                         self.music.available($0) != nil
                     }
                     json = snapshot.json
-                    json["song"] = self.music.selection?.title ?? ""
+                    let selection = self.music.selection
+                    json["song"] = selection?.title ?? ""
+                    json["songPlayable"] = selection.flatMap(self.music.available) != nil
                 } else {
                     json = controller.status().json
                 }

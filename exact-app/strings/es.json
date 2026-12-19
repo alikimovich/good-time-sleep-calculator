@@ -35,7 +35,7 @@
   "purpose.alarms": "Good Time pone la alarma que eliges para que suene a esa hora.",
   "alarm.stop": "Detener",
   "alarm.sound": "Sonido",
-  "alarm.sound.default": "Predeterminado del sistema",
+  "alarm.sound.default": "Predeterminado",
   "alarm.sound.sunrise": "Amanecer",
   "alarm.sound.chime": "Campanilla",
   "alarm.sound.pulse": "Pulso",
@@ -44,13 +44,9 @@
   "alarm.sound_of": "Sonido: {sound}",
   "purpose.music": "Good Time accede a tu biblioteca musical para reproducir la canción que elijas para la alarma.",
   "alarm.pick_song": "Elegir una canción",
-  "alarm.remove_song": "Quitar canción",
-  "alarm.fallback": "Tono de respaldo",
-  "alarm.clip": "La alarma reproduce un fragmento de {song}. Si no está disponible, suena {tone}.",
   "alarm.music_empty": "No hay canciones disponibles. Solo puedes usar canciones descargadas sin protección.",
   "alarm.music_denied": "Permite el acceso a tu biblioteca musical en Ajustes para elegir una canción.",
   "alarm.music_failed": "No se pudo cargar la canción. Elige otra o usa un tono.",
-  "alarm.sound_note": "Elige una canción de tu biblioteca musical o usa un tono.",
   "settings.section.alarm": "Alarma",
-  "alarm.settings_hint": "Pon una alarma con el botón de alarma junto a una hora de despertar."
+  "alarm.settings_hint": "Toca el botón de alarma junto a una hora de despertar."
 }

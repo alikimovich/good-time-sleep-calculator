@@ -116,6 +116,7 @@ export interface AlarmReply {
   /** The sound the scheduled alarm rings with (an `ALARM_SOUNDS` id): what the system was given. */
   sound?: string;
   song?: string;
+  songPlayable?: boolean;
   scheduledSong?: string;
   result?: string;
 }
@@ -154,6 +155,7 @@ export function alarmView(reply: Partial<AlarmReply> | null | undefined, locale:
     error: String(r.error ?? ''),
     showError: alarmErrorShown(String(r.error ?? ''), String(r.auth)),
     song: r.song ?? '',
+    songPlayable: Boolean(r.song && r.songPlayable),
     scheduledSong: scheduled ? r.scheduledSong ?? '' : '',
     sound: scheduled ? alarmSound(r.sound) : '',
   };
@@ -185,7 +187,7 @@ const sources: Sources = {
     return alarmView(await ask(native, { op: 'status', title, stop }), locale, timeZone);
   },
   alarmMusic: async ([op, pickerTitle], _store, _storage, native) => {
-    if (!['pickSong', 'removeSong'].includes(op)) return { result: 'failed' };
+    if (!['pickSong', 'removeSong', 'previewSong', 'stopPreview'].includes(op)) return { result: 'failed' };
     const reply = await ask(native, { op, pickerTitle });
     return { result: reply.result ?? 'failed' };
   },

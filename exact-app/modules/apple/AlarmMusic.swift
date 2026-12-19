@@ -1,4 +1,5 @@
 #if os(iOS)
+import AVFoundation
 import MediaPlayer
 import SwiftUI
 import UIKit
@@ -68,6 +69,7 @@ private struct SongList: View {
 
 @MainActor
 final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
+    private var preview: AVAudioPlayer?
     private let key = "goodtime.alarmSong"
     private var pending: CheckedContinuation<LibrarySong?, Never>?
     private static var sounds: URL { URL.libraryDirectory.appending(path: "Sounds") }
@@ -80,6 +82,20 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
     func available(_ song: AlarmSong) -> AlarmSong? {
         return song.available(hasItem: LibrarySong.find(song.id) != nil,
                               hasClip: FileManager.default.isReadableFile(atPath: Self.sounds.appending(path: song.filename).path))
+    }
+
+    func stopPreview() {
+        preview?.stop()
+        preview = nil
+    }
+
+    func previewSong() -> Bool {
+        stopPreview()
+        guard let song = selection.flatMap(available),
+              let player = try? AVAudioPlayer(contentsOf: Self.sounds.appending(path: song.filename)),
+              player.play() else { return false }
+        preview = player
+        return true
     }
 
     // Never remove the file of an alarm that survived a failed replacement.
