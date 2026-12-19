@@ -33,6 +33,9 @@ GT_ASC_KEY_PATH="$(jq -r '.key_path' "$config")"
 GT_ASC_KEY_PATH="${GT_ASC_KEY_PATH/#\~/$HOME}"
 export GT_ASC_KEY_ID GT_ASC_ISSUER_ID GT_ASC_KEY_PATH
 export FASTLANE_SKIP_UPDATE_CHECK=1 FASTLANE_HIDE_CHANGELOG=1
+# A 500 on creating one screenshot makes spaceship poll for a record that never appears, for this many
+# minutes (default 20), before deliver's own retry re-uploads it. Keep the stall short (LKM-969).
+export SPACESHIP_SCREENSHOT_UPLOAD_TIMEOUT="${SPACESHIP_SCREENSHOT_UPLOAD_TIMEOUT:-2}"
 
 version="$(jq -r '.marketing_version' "$ROOT/release.json")"
 out="$(mktemp -t good-time-appstore).json"
