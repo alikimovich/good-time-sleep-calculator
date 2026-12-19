@@ -43,6 +43,8 @@
   "alarm.preview_of": "Preview {sound}",
   "alarm.sound_of": "Sound: {sound}",
   "purpose.music": "Good Time uses your music library to play the song you choose for your alarm.",
+  "alarm.search": "Search",
+  "alarm.close": "Close",
   "alarm.pick_song": "Choose a song",
   "alarm.music_empty": "No playable songs. Only downloaded, unprotected songs can be used.",
   "alarm.music_denied": "Allow music library access in Settings to choose a song.",

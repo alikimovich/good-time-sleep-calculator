@@ -28,12 +28,45 @@ private struct LibrarySong: Identifiable, Sendable {
     }
 }
 
+struct SongLabels {
+    let title, search, close, preview, stop: String
+
+    init(_ request: [String: Any]) {
+        title = request["pickerTitle"] as? String ?? ""
+        search = request["search"] as? String ?? ""
+        close = request["close"] as? String ?? ""
+        preview = request["preview"] as? String ?? ""
+        stop = request["stop"] as? String ?? ""
+    }
+}
+
+// The native sheet doesn't inherit Exact's app.forma tokens.
+private struct SongColors {
+    let background, card, text1, text3, accent: Color
+
+    init(_ scheme: ColorScheme) {
+        func token(_ light: Int, _ dark: Int) -> Color {
+            let rgb = scheme == .dark ? dark : light
+            return Color(red: Double(rgb >> 16) / 255, green: Double(rgb >> 8 & 255) / 255,
+                         blue: Double(rgb & 255) / 255)
+        }
+        background = token(0xf3f3f4, 0x14110f)
+        card = token(0xe2e2e3, 0x272422)
+        text1 = token(0x14110f, 0xf3f3f4)
+        text3 = token(0x43413f, 0xc2c2c3)
+        accent = token(0x738ee3, 0x90e0d1)
+    }
+}
+
 @available(iOS 26.0, *)
 private struct SongList: View {
-    let title: String
+    let labels: SongLabels
     let songs: [LibrarySong]
     let choose: (LibrarySong?) -> Void
+    @Environment(\.colorScheme) private var scheme
+    @StateObject private var preview = SongPreview()
     @State private var search = ""
+    private var colors: SongColors { SongColors(scheme) }
 
     private var results: [LibrarySong] {
         search.isEmpty ? songs : songs.filter {
@@ -41,29 +74,85 @@ private struct SongList: View {
         }
     }
 
+    private func finish(_ song: LibrarySong?) {
+        preview.stop()
+        choose(song)
+    }
+
+    private func row(_ entry: LibrarySong) -> some View {
+        let playing = preview.active == entry.id
+        return HStack(spacing: 8) {
+            Button { finish(entry) } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: entry.song.title).font(.body.weight(.medium))
+                    if !entry.artist.isEmpty {
+                        Text(verbatim: entry.artist).font(.subheadline).foregroundStyle(colors.text3)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.vertical, 12)
+                .padding(.leading, 16)
+                .contentShape(Rectangle())
+            }
+            Button { preview.toggle(id: entry.id, url: entry.url) } label: {
+                Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
+                    .font(.title).foregroundStyle(colors.accent)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(Text("\(playing ? labels.stop : labels.preview) \(entry.song.title) \(entry.artist)"))
+            .padding(.trailing, 8)
+        }
+    }
+
     var body: some View {
-        NavigationStack {
-            List(results) { entry in
-                Button {
-                    choose(entry)
-                } label: {
-                    VStack(alignment: .leading) {
-                        Text(verbatim: entry.song.title)
-                        if !entry.artist.isEmpty {
-                            Text(verbatim: entry.artist).font(.subheadline).foregroundStyle(.secondary)
+        let matches = results
+        VStack(alignment: .leading, spacing: 16) {
+            Button { finish(nil) } label: {
+                Image(systemName: "xmark").font(.headline)
+                    .frame(width: 44, height: 44).background(colors.card, in: Circle())
+            }
+            .accessibilityLabel(Text(labels.close))
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(labels.title)
+                        .font(.system(.largeTitle, design: .serif, weight: .bold).italic())
+                        .accessibilityAddTraits(.isHeader)
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(colors.text3)
+                        TextField(labels.search, text: $search)
+                            .frame(minHeight: 44).textFieldStyle(.plain).autocorrectionDisabled().submitLabel(.search)
+                        if !search.isEmpty {
+                            Button { search = "" } label: {
+                                Image(systemName: "xmark.circle.fill").frame(width: 44, height: 44)
+                            }
                         }
                     }
-                    .foregroundStyle(.primary)
+                    .padding(.leading, 16)
+                    .frame(minHeight: 48)
+                    .background(colors.card, in: Capsule())
+                    LazyVStack(spacing: 0) {
+                        ForEach(matches) { entry in
+                            if entry.id != matches.first?.id { Divider().padding(.horizontal, 16) }
+                            row(entry)
+                        }
+                    }
+                    .background(colors.card, in: RoundedRectangle(cornerRadius: 20))
                 }
             }
-            .searchable(text: $search)
-            .navigationTitle(title)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(role: .cancel) { choose(nil) }
-                }
+            .scrollDismissesKeyboard(.interactively)
+        }
+        .padding([.horizontal, .top], 16)
+        .background(colors.background.ignoresSafeArea())
+        .foregroundStyle(colors.text1)
+        .buttonStyle(.plain)
+        .tint(colors.accent)
+        .onChange(of: search) {
+            if let active = preview.active, !matches.contains(where: { $0.id == active }) {
+                preview.stop()
             }
         }
+        .onDisappear { preview.stop() }
     }
 }
 
@@ -109,7 +198,7 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
     }
 
     @available(iOS 26.0, *)
-    func pick(title: String) async -> String {
+    func pick(labels: SongLabels) async -> String {
         guard Bundle.main.object(forInfoDictionaryKey: "NSAppleMusicUsageDescription") != nil,
               pending == nil else { return "failed" }
         guard await MPMediaLibrary.requestAuthorization() == .authorized else { return "denied" }
@@ -121,7 +210,7 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
         guard var presenter = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive })?.keyWindow?.rootViewController else { return "failed" }
         while let next = presenter.presentedViewController { presenter = next }
-        let picker = UIHostingController(rootView: SongList(title: title, songs: songs) { [weak self, weak presenter] item in
+        let picker = UIHostingController(rootView: SongList(labels: labels, songs: songs) { [weak self, weak presenter] item in
             presenter?.dismiss(animated: true)
             self?.finish(item)
         })

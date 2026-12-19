@@ -327,6 +327,17 @@ let utc = tz("UTC")
         defer { try? FileManager.default.removeItem(at: url) }
         do {
             try AlarmClip.convert(root.appendingPathComponent("assets/sounds/alarm-chime.wav"), to: url)
+            let preview = SongPreview()
+            preview.toggle(id: 1, url: url)
+            check(preview.active == 1, "a preview starts independently of selection")
+            preview.toggle(id: 2, url: url)
+            check(preview.active == 2, "switching songs replaces the preview")
+            preview.toggle(id: 2, url: url)
+            check(preview.active == nil, "a second tap stops the preview")
+            preview.toggle(id: 1, url: url)
+            preview.stop()
+            check(preview.active == nil, "closing the picker stops the preview")
+
             let clip = try AVAudioFile(forReading: url)
             check(clip.length > 0 && Double(clip.length) / clip.fileFormat.sampleRate < 30, "readable short alarm clip")
             let source = url.deletingPathExtension().appendingPathExtension("source.wav")

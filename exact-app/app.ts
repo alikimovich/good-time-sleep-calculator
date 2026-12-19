@@ -186,9 +186,9 @@ const sources: Sources = {
     native?.watch('alarm');
     return alarmView(await ask(native, { op: 'status', title, stop }), locale, timeZone);
   },
-  alarmMusic: async ([op, pickerTitle], _store, _storage, native) => {
+  alarmMusic: async ([op, pickerTitle, search, close, preview, stop], _store, _storage, native) => {
     if (!['pickSong', 'removeSong', 'previewSong', 'stopPreview'].includes(op)) return { result: 'failed' };
-    const reply = await ask(native, { op, pickerTitle });
+    const reply = await ask(native, { op, pickerTitle, search, close, preview, stop });
     return { result: reply.result ?? 'failed' };
   },
   setWakeAlarm: async ([hhmm, timeZone, title, stop, now, locale, sound], _store, _storage, native) =>
