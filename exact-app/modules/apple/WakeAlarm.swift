@@ -126,7 +126,9 @@ final class GoodTimeModule: ExactModule {
                     json = snapshot.json
                     let selection = self.music.selection
                     json["song"] = selection?.title ?? ""
-                    json["songPlayable"] = selection.flatMap(self.music.available) != nil
+                    let problem = selection.flatMap(self.music.problem)
+                    json["songProblem"] = problem ?? ""
+                    json["songPlayable"] = selection != nil && problem == nil
                 } else {
                     json = controller.status().json
                 }

@@ -48,7 +48,14 @@
   "alarm.pick_song": "Choose a song",
   "alarm.music_empty": "No playable songs. Only downloaded, unprotected songs can be used.",
   "alarm.music_denied": "Allow music library access in Settings to choose a song.",
-  "alarm.music_failed": "Couldn’t load the song. Choose another or use a tone.",
+  "alarm.music_failed": "Couldn’t choose a song. Try opening the library again.",
+  "alarm.music_cloud": "Download this song in Music, then choose it again.",
+  "alarm.music_protected": "This song is copy-protected and can’t be used as an alarm.",
+  "alarm.music_missing": "This song is no longer in your library.",
+  "alarm.music_quiet": "The start of this song is too quiet for an alarm.",
+  "alarm.music_format": "Good Time can’t use this audio format for an alarm.",
+  "alarm.music_unplayable": "Good Time couldn’t make an alarm clip from this song.",
+  "alarm.music_tone": "Alarm tone: {sound}",
   "settings.section.alarm": "Alarm",
   "alarm.settings_hint": "Tap the alarm button beside a wake-up time."
 }

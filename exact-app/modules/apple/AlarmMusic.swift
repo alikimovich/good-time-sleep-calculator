@@ -20,11 +20,11 @@ private struct LibrarySong: Identifiable, Sendable {
         url = asset
     }
 
-    static func find(_ id: UInt64) -> LibrarySong? {
+    static func find(_ id: UInt64) -> MPMediaItem? {
         guard MPMediaLibrary.authorizationStatus() == .authorized else { return nil }
         let query = MPMediaQuery.songs()
         query.addFilterPredicate(MPMediaPropertyPredicate(value: NSNumber(value: id), forProperty: MPMediaItemPropertyPersistentID))
-        return query.items?.first.flatMap(LibrarySong.init)
+        return query.items?.first { $0.persistentID == id }
     }
 }
 
@@ -81,20 +81,21 @@ private struct SongList: View {
 
     private func row(_ entry: LibrarySong) -> some View {
         let playing = preview.active == entry.id
-        return HStack(spacing: 8) {
-            Button { finish(entry) } label: {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: entry.song.title).font(.body.weight(.medium))
-                    if !entry.artist.isEmpty {
-                        Text(verbatim: entry.artist).font(.subheadline).foregroundStyle(colors.text3)
-                    }
+        return Button { finish(entry) } label: {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: entry.song.title).font(.body.weight(.medium))
+                if !entry.artist.isEmpty {
+                    Text(verbatim: entry.artist).font(.subheadline).foregroundStyle(colors.text3)
                 }
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .padding(.vertical, 12)
-                .padding(.leading, 16)
-                .contentShape(Rectangle())
             }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.vertical, 12)
+            .padding(.leading, 16)
+            .padding(.trailing, 60)
+            .contentShape(Rectangle())
+        }
+        .overlay(alignment: .trailing) {
             Button { preview.toggle(id: entry.id, url: entry.url) } label: {
                 Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
                     .font(.title).foregroundStyle(colors.accent)
@@ -168,9 +169,19 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
         set { UserDefaults.standard.set(newValue.flatMap { try? JSONEncoder().encode($0) }, forKey: key) }
     }
 
+    func problem(_ song: AlarmSong) -> String? {
+        guard MPMediaLibrary.authorizationStatus() == .authorized else { return "denied" }
+        guard let item = LibrarySong.find(song.id) else { return "missing" }
+        if item.hasProtectedAsset { return "protected" }
+        if item.isCloudItem { return "cloud" }
+        let clip = Self.sounds.appending(path: song.filename)
+        guard song.available(hasItem: item.assetURL != nil, hasClip: FileManager.default.isReadableFile(atPath: clip.path)) != nil
+        else { return song.failure ?? "unplayable" }
+        return nil
+    }
+
     func available(_ song: AlarmSong) -> AlarmSong? {
-        return song.available(hasItem: LibrarySong.find(song.id) != nil,
-                              hasClip: FileManager.default.isReadableFile(atPath: Self.sounds.appending(path: song.filename).path))
+        problem(song) == nil ? song : nil
     }
 
     func stopPreview() {
@@ -219,14 +230,10 @@ final class AlarmMusic: NSObject, UIAdaptivePresentationControllerDelegate {
             pending = continuation
             presenter.present(picker, animated: true)
         }) else { return "cancelled" }
-        guard let current = LibrarySong.find(item.id) else { return "failed" }
-        do {
-            try await AlarmClip.write(from: current.url, to: Self.sounds.appending(path: current.song.filename))
-            selection = current.song
-            return "changed"
-        } catch {
-            return "failed"
-        }
+        // Use the exact asset the row preview used. A second query by persistent
+        // ID can fail independently and used to discard the tap and retain the old title.
+        selection = await AlarmClip.prepare(item.song, from: item.url, in: Self.sounds)
+        return "changed"
     }
 
     private func finish(_ item: LibrarySong?) {

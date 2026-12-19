@@ -359,9 +359,25 @@ let utc = tz("UTC")
                 let previous = try AVAudioFile(forReading: url)
                 check(previous.length == clip.length, "silent intro rejected without replacing the prior clip")
             }
+            let directory = url.deletingPathExtension()
+            defer { try? FileManager.default.removeItem(at: directory) }
+            let choice = AlarmSong(id: UInt64.max, title: "Double Vision")
+            if #available(macOS 15, *) {
+                let failed = await AlarmClip.prepare(choice, from: source, in: directory)
+                let saved = try JSONDecoder().decode(AlarmSong.self, from: JSONEncoder().encode(failed))
+                check(saved.title == choice.title && saved.failure == "quiet", "failed pick persists the new title and reason")
+                check(saved.available(hasItem: true, hasClip: true) == nil, "failed pick cannot schedule a stale clip")
+            }
             for i in 0..<44100 { audio.floatChannelData![1][i] = 0.5 * sin(Float(i) * 0.1) }
             try writeSource()
             try AlarmClip.convert(source, to: url)
+            if #available(macOS 15, *) {
+                var retry = choice
+                retry.failure = "quiet"
+                let ready = await AlarmClip.prepare(retry, from: source, in: directory)
+                check(ready == choice && FileManager.default.isReadableFile(atPath: directory.appending(path: choice.filename).path),
+                      "picking again clears the failure and installs the chosen clip")
+            }
             let bounded = try AVAudioFile(forReading: url)
             check(bounded.length == 25 * 44100, "long stereo song clipped at 25 seconds")
         } catch { check(false, "clip export failed: \(error)") }

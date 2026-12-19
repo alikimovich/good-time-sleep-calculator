@@ -97,6 +97,18 @@ describe('sound', () => {
     expect(cleared.scheduledSong).toBe('');
     expect(cleared.song).toBe('Library');
   });
+  test('a failed replacement names the new choice and falls back until retry or tone selection', () => {
+    const picked = { song: 'Double Vision', scheduled: true, at, sound: 'chime' };
+    const failed = alarmView({ ...picked, songProblem: 'quiet' }, 'en', 'UTC');
+    expect(failed.song).toBe('Double Vision');
+    expect(failed.songProblem).toBe('quiet');
+    expect(failed.songPlayable).toBe(false);
+    expect(failed.sound).toBe('chime');
+    expect(alarmView({ ...picked, songPlayable: true }, 'en', 'UTC').songProblem).toBe('');
+    const tone = alarmView({ ...picked, song: '', songProblem: 'quiet' }, 'en', 'UTC');
+    expect(tone.songProblem).toBe('');
+    expect(tone.song).toBe('');
+  });
   test('song commands reach the music module and preserve picker outcomes', async () => {
     const { answer } = await import('../app.ts');
     const call = answer as unknown as (s: string, a: string[], st: null, sg: null, n: unknown) => Promise<{ result: string }>;

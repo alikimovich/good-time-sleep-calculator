@@ -3,25 +3,58 @@ import Foundation
 import Combine
 
 enum AlarmClip {
+    enum Failure: String, Error { case protected, quiet, format, unplayable }
     static let seconds = 25.0
+
+    // The row chooses the preference even if preparing its sound fails.
+    // Scheduling then gets nil for the song and uses the user's tone.
+    @available(iOS 18, macOS 15, *)
+    static func prepare(_ song: AlarmSong, from url: URL, in directory: URL) async -> AlarmSong {
+        var picked = song
+        do {
+            try await write(from: url, to: directory.appending(path: song.filename))
+            picked.failure = nil
+        } catch {
+            let native = error as NSError
+            if native.code == Int(kAudioFormatUnsupportedDataFormatError) ||
+               (native.userInfo[NSUnderlyingErrorKey] as? NSError)?.code == Int(kAudioFormatUnsupportedDataFormatError) {
+                picked.failure = Failure.format.rawValue
+            } else {
+                picked.failure = (error as? Failure ?? .unplayable).rawValue
+            }
+        }
+        return picked
+    }
 
     // A library asset can use the ipod-library scheme. Export only an
     // unprotected intro, then decode the intermediate file to a PCM WAV.
     @available(iOS 18, macOS 15, *)
-    static func write(from url: URL, to destination: URL) async throws {
-        let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).m4a")
-        defer { try? FileManager.default.removeItem(at: temporary) }
+    private static func write(from url: URL, to destination: URL) async throws {
         if url.isFileURL {
             try convert(url, to: destination)
             return
         }
         let asset = AVURLAsset(url: url)
-        guard try await !asset.load(.hasProtectedContent),
-              let export = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A)
-        else { throw CocoaError(.fileReadUnsupportedScheme) }
-        export.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: seconds, preferredTimescale: 44100))
-        try await export.export(to: temporary, as: .m4a)
-        try convert(temporary, to: destination)
+        guard try await !asset.load(.hasProtectedContent) else { throw Failure.protected }
+        // AAC purchases can be copied without an encoder. Other formats
+        // (including MP3) may require the Apple M4A preset.
+        for preset in [AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A] {
+            guard let export = AVAssetExportSession(asset: asset, presetName: preset),
+                  export.supportedFileTypes.contains(.m4a) else { continue }
+            let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).m4a")
+            defer { try? FileManager.default.removeItem(at: temporary) }
+            export.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: seconds, preferredTimescale: 44100))
+            do {
+                try await export.export(to: temporary, as: .m4a)
+                try convert(temporary, to: destination)
+                return
+            } catch Failure.quiet {
+                throw Failure.quiet
+            } catch {
+                if preset == AVAssetExportPresetAppleM4A { throw error }
+            }
+        }
+        throw Failure.unplayable
     }
 
     static func convert(_ url: URL, to destination: URL) throws {
@@ -29,18 +62,18 @@ enum AlarmClip {
         let format = input.processingFormat
         guard (1...2).contains(format.channelCount), (8000...48000).contains(format.sampleRate),
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(seconds * format.sampleRate))
-        else { throw CocoaError(.fileReadCorruptFile) }
+        else { throw Failure.format }
         try input.read(into: buffer)
-        guard Double(buffer.frameLength) >= format.sampleRate, let channels = buffer.floatChannelData,
-              (0..<Int(format.channelCount)).contains(where: { channel in
-                  // Ignore a click or a few peaks in an otherwise silent intro.
-                  var audible = 0
-                  for sample in UnsafeBufferPointer(start: channels[channel], count: Int(buffer.frameLength)) where abs(sample) > 0.015 {
-                      audible += 1
-                      if audible >= Int(format.sampleRate / 4) { return true }
-                  }
-                  return false
-              }) else { throw CocoaError(.fileReadCorruptFile) }
+        guard Double(buffer.frameLength) >= format.sampleRate, let channels = buffer.floatChannelData else { throw Failure.unplayable }
+        guard (0..<Int(format.channelCount)).contains(where: { channel in
+            // Ignore a click or a few peaks in an otherwise silent intro.
+            var audible = 0
+            for sample in UnsafeBufferPointer(start: channels[channel], count: Int(buffer.frameLength)) where abs(sample) > 0.015 {
+                audible += 1
+                if audible >= Int(format.sampleRate / 4) { return true }
+            }
+            return false
+        }) else { throw Failure.quiet }
 
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
         defer { try? FileManager.default.removeItem(at: wav) }
@@ -51,6 +84,7 @@ enum AlarmClip {
                 AVLinearPCMIsFloatKey: false, AVLinearPCMIsBigEndianKey: false
             ])
             try output.write(from: buffer)
+            if #available(iOS 18, macOS 15, *) { output.close() }
         }
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data(contentsOf: wav).write(to: destination, options: .atomic)

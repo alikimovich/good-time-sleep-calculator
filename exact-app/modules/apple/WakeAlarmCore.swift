@@ -74,6 +74,9 @@ struct AlarmSong: Codable, Equatable {
     let id: UInt64
     let title: String
 
+    // A failed pick is still the preference, but must never reuse an old clip.
+    var failure: String? = nil
+
     static func playable(assetURL: URL?, hasProtectedAsset: Bool, isCloudItem: Bool) -> Bool {
         assetURL != nil && !hasProtectedAsset && !isCloudItem
     }
@@ -81,7 +84,7 @@ struct AlarmSong: Codable, Equatable {
     var filename: String { "goodtime-song-\(id).wav" }
 
     func available(hasItem: Bool, hasClip: Bool) -> AlarmSong? {
-        guard hasItem, hasClip else { return nil }
+        guard failure == nil, hasItem, hasClip else { return nil }
         return self
     }
 }
