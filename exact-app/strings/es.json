@@ -46,6 +46,7 @@
   "alarm.search": "Buscar",
   "alarm.close": "Cerrar",
   "alarm.pick_song": "Elegir una canción",
+  "alarm.song_unavailable": "No se puede usar como alarma",
   "alarm.music_empty": "No hay canciones disponibles. Solo puedes usar canciones descargadas sin protección.",
   "alarm.music_denied": "Permite el acceso a tu biblioteca musical en Ajustes para elegir una canción.",
   "alarm.music_failed": "No se pudo elegir una canción. Vuelve a abrir la biblioteca.",

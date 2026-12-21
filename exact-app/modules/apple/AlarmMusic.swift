@@ -35,13 +35,14 @@ private struct LibrarySong: Identifiable, Sendable {
 }
 
 struct SongLabels {
-    let title, search, close, preview, stop: String
+    let title, search, close, preview, stop, unavailable: String
 
     init(_ request: [String: Any]) {
         title = request["pickerTitle"] as? String ?? ""
         search = request["search"] as? String ?? ""
         close = request["close"] as? String ?? ""
         preview = request["preview"] as? String ?? ""
+        unavailable = request["unavailable"] as? String ?? ""
         stop = request["stop"] as? String ?? ""
     }
 }
@@ -71,6 +72,7 @@ private struct SongList: View {
     let choose: (LibrarySong?) -> Void
     @Environment(\.colorScheme) private var scheme
     @StateObject private var preview = SongPreview()
+    @State private var playable: [UInt64: Bool] = [:]
     @State private var search = ""
     private var colors: SongColors { SongColors(scheme) }
 
@@ -88,10 +90,14 @@ private struct SongList: View {
 
     private func row(_ entry: LibrarySong) -> some View {
         let playing = preview.active == entry.id
+        let checked = playable[entry.id]
+        let unavailable = checked == false || preview.failed.contains(entry.id)
         return Button { finish(entry) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: entry.song.title).font(.body.weight(.medium))
-                if !entry.artist.isEmpty {
+                if unavailable {
+                    Text(verbatim: labels.unavailable).font(.subheadline).foregroundStyle(colors.text3)
+                } else if !entry.artist.isEmpty {
                     Text(verbatim: entry.artist).font(.subheadline).foregroundStyle(colors.text3)
                 }
             }
@@ -103,16 +109,33 @@ private struct SongList: View {
             .contentShape(Rectangle())
         }
         .overlay(alignment: .trailing) {
-            Button {
-                AlarmClip.log.notice("Picker preview requested, stopping: \(playing)")
-                preview.toggle(id: entry.id, url: entry.url)
-            } label: {
-                Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
-                    .font(.title).foregroundStyle(colors.accent)
+            if checked == nil {
+                ProgressView().padding(.trailing, 20)
+            } else if !unavailable {
+                Button {
+                    AlarmClip.log.notice("Picker preview requested, stopping: \(playing)")
+                    preview.toggle(id: entry.id, url: entry.url)
+                } label: {
+                    Group {
+                        if playing && preview.preparation != nil {
+                            ProgressView()
+                        } else {
+                            Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
+                                .font(.title).foregroundStyle(colors.accent)
+                        }
+                    }
                     .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel(Text("\(playing ? labels.stop : labels.preview) \(entry.song.title) \(entry.artist)"))
+                .padding(.trailing, 8)
             }
-            .accessibilityLabel(Text("\(playing ? labels.stop : labels.preview) \(entry.song.title) \(entry.artist)"))
-            .padding(.trailing, 8)
+        }
+        .disabled(checked != true || unavailable)
+        .opacity(unavailable ? 0.65 : 1)
+        .task(id: entry.url) {
+            guard playable[entry.id] == nil else { return }
+            let valid = (try? await AlarmClip.validate(AVURLAsset(url: entry.url))) != nil
+            if !Task.isCancelled { playable[entry.id] = valid }
         }
     }
 

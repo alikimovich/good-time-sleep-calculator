@@ -117,8 +117,8 @@ describe('sound', () => {
       const pickerTitle = op === 'pickSong' ? 'Choose a song' : '';
       let sent: unknown;
       const native = { available: true, later: async (request: unknown) => { sent = request; return { result }; } };
-      const reply = await call('alarmMusic', [op, pickerTitle, 'Search', 'Close', 'Preview', 'Stop'], null, null, native);
-      expect(sent).toEqual({ op, pickerTitle, search: 'Search', close: 'Close', preview: 'Preview', stop: 'Stop' });
+      const reply = await call('alarmMusic', [op, pickerTitle, 'Search', 'Close', 'Preview', 'Stop', 'Unavailable'], null, null, native);
+      expect(sent).toEqual({ op, pickerTitle, search: 'Search', close: 'Close', preview: 'Preview', stop: 'Stop', unavailable: 'Unavailable' });
       expect(reply.result).toBe(result);
     }
   });

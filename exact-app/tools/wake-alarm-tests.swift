@@ -2,6 +2,7 @@
 // Run: bun tools/wake-alarm-tests.mjs (compiles this file with the core for the Mac and runs it).
 import AVFoundation
 import Foundation
+import Combine
 
 var failures = 0
 var count = 0
@@ -223,6 +224,17 @@ let utc = tz("UTC")
         check(!AlarmSong.playable(assetURL: asset, hasProtectedAsset: true, isCloudItem: false), "hide protected downloads")
         check(!AlarmSong.playable(assetURL: asset, hasProtectedAsset: false, isCloudItem: true), "hide cloud songs even with URL")
         check(!AlarmSong.playable(assetURL: nil, hasProtectedAsset: false, isCloudItem: false), "hide missing asset")
+        for (playable, protected, audio, expected) in [
+            (true, false, true, nil), (false, false, true, AlarmClip.Failure.unplayable),
+            (true, true, true, .protected), (true, false, false, .unplayable)
+        ] {
+            do {
+                try AlarmClip.validate(playable: playable, protected: protected, hasAudio: audio)
+                check(expected == nil, "only playable unprotected audio passes asset validation")
+            } catch {
+                check(error as? AlarmClip.Failure == expected, "asset validation reports the correct failure")
+            }
+        }
         let local = AlarmSong(id: UInt64.max, title: "Intro")
         let other = AlarmSong(id: 2, title: "Other")
         check(local.available(hasItem: true, hasClip: true) == local, "local song and clip available")
@@ -327,7 +339,8 @@ let utc = tz("UTC")
         defer { try? FileManager.default.removeItem(at: url) }
         do {
             try AlarmClip.convert(root.appendingPathComponent("assets/sounds/alarm-chime.wav"), to: url)
-            let preview = SongPreview()
+            let interruptions = PassthroughSubject<Void, Never>()
+            let preview = SongPreview(interruptions: interruptions.eraseToAnyPublisher())
             preview.toggle(id: 1, url: url)
             check(preview.active == 1, "a preview starts independently of selection")
             preview.toggle(id: 2, url: url)
@@ -337,6 +350,24 @@ let utc = tz("UTC")
             preview.toggle(id: 1, url: url)
             preview.stop()
             check(preview.active == nil, "closing the picker stops the preview")
+
+            func drainMainQueue() async {
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.main.async { continuation.resume() }
+                }
+            }
+            preview.toggle(id: 1, url: url)
+            interruptions.send()
+            await drainMainQueue()
+            check(preview.active == nil && preview.preparation == nil && preview.failed.isEmpty,
+                  "an interruption stops preview without disabling the song")
+            preview.toggle(id: 1, url: url)
+            interruptions.send()
+            preview.stop()
+            preview.toggle(id: 1, url: url)
+            await drainMainQueue()
+            check(preview.active == 1, "a queued interruption cannot stop a restarted preview")
+            preview.stop()
 
             let clip = try AVAudioFile(forReading: url)
             check(clip.length > 0 && Double(clip.length) / clip.fileFormat.sampleRate < 30, "readable short alarm clip")
@@ -368,6 +399,21 @@ let utc = tz("UTC")
                 check(saved.title == choice.title && saved.failure == "quiet", "failed pick persists the new title and reason")
                 check(saved.available(hasItem: true, hasClip: true) == nil, "failed pick cannot schedule a stale clip")
             }
+            let onset = 27 * 44100
+            audio.floatChannelData![0][100] = 1 // an isolated click
+            for i in 0..<44100 { audio.floatChannelData![0][44100 + i] = 0.014 }
+            check(AlarmClip.firstAudibleFrame(audio) == nil, "a click and sub-threshold audio are quiet")
+            for i in 0..<44100 { audio.floatChannelData![1][onset + i] = 0.5 * sin(Float(i) * 0.1) }
+            check(AlarmClip.firstAudibleFrame(audio) == onset + 1, "find the first audible frame on the right channel")
+            try writeSource()
+            if #available(macOS 15, *) {
+                let delayed = await AlarmClip.prepare(choice, from: source, in: directory)
+                check(delayed.failure == nil, "a song with 27 seconds of silence exports")
+                let trimmed = try AVAudioFile(forReading: directory.appending(path: choice.filename))
+                let first = AVAudioPCMBuffer(pcmFormat: trimmed.processingFormat, frameCapacity: 44100)!
+                try trimmed.read(into: first)
+                check(AlarmClip.firstAudibleFrame(first) == 0, "the exported WAV starts with audible music")
+            }
             for i in 0..<44100 { audio.floatChannelData![1][i] = 0.5 * sin(Float(i) * 0.1) }
             try writeSource()
             try AlarmClip.convert(source, to: url)
@@ -382,6 +428,10 @@ let utc = tz("UTC")
                 let replacement = AlarmSong(id: 2, title: "Deepest Darkness")
                 // The asset can disappear between the library query and the tap.
                 let missing = directory.appending(path: "removed.m4a")
+                preview.toggle(id: replacement.id, url: missing)
+                await preview.preparation?.value
+                check(preview.active == nil && preview.failed == [replacement.id],
+                      "a missing preview marks only the failed row and clears playback")
                 let unavailable = await AlarmClip.prepare(replacement, from: missing, in: directory)
                 check(unavailable.id == replacement.id && unavailable.title == replacement.title &&
                       unavailable.failure != nil && unavailable.available(hasItem: false, hasClip: false) == nil,

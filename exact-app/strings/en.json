@@ -46,6 +46,7 @@
   "alarm.search": "Search",
   "alarm.close": "Close",
   "alarm.pick_song": "Choose a song",
+  "alarm.song_unavailable": "Can’t be used as an alarm",
   "alarm.music_empty": "No playable songs. Only downloaded, unprotected songs can be used.",
   "alarm.music_denied": "Allow music library access in Settings to choose a song.",
   "alarm.music_failed": "Couldn’t choose a song. Try opening the library again.",

@@ -178,7 +178,7 @@ component GoodTime
   action changeMusic(op: string)
     stopPreview()
     musicError = ""
-    send music = alarmMusic(op, t("alarm.pick_song"), t("alarm.search"), t("alarm.close"), t("alarm.preview"), t("alarm.stop"))
+    send music = alarmMusic(op, t("alarm.pick_song"), t("alarm.search"), t("alarm.close"), t("alarm.preview"), t("alarm.stop"), t("alarm.song_unavailable"))
   action musicAnswered
     let result = match music { case some(r) => r.result, case none => "failed" }
     if result == "changed" and alarm.scheduled
@@ -188,10 +188,10 @@ component GoodTime
   action stopPreview
     stopSounds(group="alarm-preview")
     if alarm.song != ""
-      send songPreview = alarmMusic("stopPreview", "", "", "", "", "")
+      send songPreview = alarmMusic("stopPreview", "", "", "", "", "", "")
   action previewSound
     if alarm.songPlayable
-      send songPreview = alarmMusic("previewSong", "", "", "", "", "")
+      send songPreview = alarmMusic("previewSong", "", "", "", "", "", "")
     else
       if alarm.song == "" and alarmSound != "default"
         stopSounds(group="alarm-preview")
