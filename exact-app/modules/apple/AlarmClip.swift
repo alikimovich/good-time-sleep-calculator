@@ -154,8 +154,30 @@ enum AlarmClip {
 final class SongPreview: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var active: UInt64?
     @Published private(set) var failed: Set<UInt64> = []
-    private var player: AVAudioPlayer?
     @Published private(set) var preparation: Task<Void, Never>?
+    private var player: AVAudioPlayer?
+    private var interruption: AnyCancellable?
+    private let interruptions: AnyPublisher<Void, Never>
+
+    init(interruptions: AnyPublisher<Void, Never> = SongPreview.sessionInterruptions) {
+        self.interruptions = interruptions
+        super.init()
+    }
+
+    private nonisolated static var sessionInterruptions: AnyPublisher<Void, Never> {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        if #available(iOS 27, *) {
+            return NotificationCenter.default.publisher(for: AVAudioSession.didBecomeInactiveNotification, object: session)
+                .map { _ in () }.eraseToAnyPublisher()
+        }
+        return NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification, object: session)
+            .filter { $0.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue }
+            .map { _ in () }.eraseToAnyPublisher()
+        #else
+        return Empty().eraseToAnyPublisher()
+        #endif
+    }
 
     @available(iOS 18, macOS 15, *)
     func toggle(id: UInt64, url: URL) {
@@ -163,6 +185,11 @@ final class SongPreview: NSObject, ObservableObject, AVAudioPlayerDelegate {
         stop()
         guard !wasPlaying else { return }
         active = id
+        // Interruptions skip the player delegate. Cancel queued deliveries with
+        // this preview, even when the next tap restarts the same song.
+        interruption = interruptions.receive(on: DispatchQueue.main).sink { [weak self] in
+            self?.stop()
+        }
         preparation = Task { [weak self] in
             do {
                 let data = try await AlarmClip.previewData(from: url)
@@ -194,6 +221,7 @@ final class SongPreview: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func stop() {
+        interruption = nil
         preparation?.cancel()
         preparation = nil
         player?.stop()

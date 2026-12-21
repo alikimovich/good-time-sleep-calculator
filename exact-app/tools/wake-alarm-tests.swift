@@ -2,6 +2,7 @@
 // Run: bun tools/wake-alarm-tests.mjs (compiles this file with the core for the Mac and runs it).
 import AVFoundation
 import Foundation
+import Combine
 
 var failures = 0
 var count = 0
@@ -338,7 +339,8 @@ let utc = tz("UTC")
         defer { try? FileManager.default.removeItem(at: url) }
         do {
             try AlarmClip.convert(root.appendingPathComponent("assets/sounds/alarm-chime.wav"), to: url)
-            let preview = SongPreview()
+            let interruptions = PassthroughSubject<Void, Never>()
+            let preview = SongPreview(interruptions: interruptions.eraseToAnyPublisher())
             preview.toggle(id: 1, url: url)
             check(preview.active == 1, "a preview starts independently of selection")
             preview.toggle(id: 2, url: url)
@@ -348,6 +350,24 @@ let utc = tz("UTC")
             preview.toggle(id: 1, url: url)
             preview.stop()
             check(preview.active == nil, "closing the picker stops the preview")
+
+            func drainMainQueue() async {
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.main.async { continuation.resume() }
+                }
+            }
+            preview.toggle(id: 1, url: url)
+            interruptions.send()
+            await drainMainQueue()
+            check(preview.active == nil && preview.preparation == nil && preview.failed.isEmpty,
+                  "an interruption stops preview without disabling the song")
+            preview.toggle(id: 1, url: url)
+            interruptions.send()
+            preview.stop()
+            preview.toggle(id: 1, url: url)
+            await drainMainQueue()
+            check(preview.active == 1, "a queued interruption cannot stop a restarted preview")
+            preview.stop()
 
             let clip = try AVAudioFile(forReading: url)
             check(clip.length > 0 && Double(clip.length) / clip.fileFormat.sampleRate < 30, "readable short alarm clip")
