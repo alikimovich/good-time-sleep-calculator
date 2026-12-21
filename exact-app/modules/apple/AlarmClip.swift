@@ -9,6 +9,18 @@ enum AlarmClip {
     enum Failure: String, Error { case protected, quiet, format, unplayable }
     static let seconds = 25.0
 
+    static let scanSeconds = 60.0
+
+    static func validate(playable: Bool, protected: Bool, hasAudio: Bool) throws {
+        if protected { throw Failure.protected }
+        guard playable && hasAudio else { throw Failure.unplayable }
+    }
+
+    static func validate(_ asset: AVURLAsset) async throws {
+        let (playable, protected, tracks) = try await asset.load(.isPlayable, .hasProtectedContent, .tracks)
+        try validate(playable: playable, protected: protected, hasAudio: tracks.contains { $0.mediaType == .audio })
+    }
+
     // The row chooses the preference even if preparing its sound fails.
     // Scheduling then gets nil for the song and uses the user's tone.
     @available(iOS 18, macOS 15, *)
@@ -35,17 +47,22 @@ enum AlarmClip {
     // A library asset can use the ipod-library scheme. Export only an
     // unprotected intro, then decode the intermediate file to a PCM WAV.
     @available(iOS 18, macOS 15, *)
+    static func previewData(from url: URL) async throws -> Data {
+        try Task.checkCancellation()
+        let wav = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
+        defer { try? FileManager.default.removeItem(at: wav) }
+        try await write(from: url, to: wav)
+        return try Data(contentsOf: wav)
+    }
+
+    @available(iOS 18, macOS 15, *)
     private static func write(from url: URL, to destination: URL) async throws {
         let asset = AVURLAsset(url: url)
-        do {
-            guard try await !asset.load(.hasProtectedContent) else { throw Failure.protected }
-        } catch {
-            log.error("Picker asset protection check failed, code \((error as NSError).code)")
-            throw error
-        }
+        try await validate(asset)
         // AAC purchases can be copied without an encoder. Other formats
         // (including MP3) may require the Apple M4A preset.
         for preset in [AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A] {
+            try Task.checkCancellation()
             guard let export = AVAssetExportSession(asset: asset, presetName: preset),
                   export.supportedFileTypes.contains(.m4a) else {
                 log.notice("Picker asset does not support M4A with \(preset, privacy: .public)")
@@ -53,13 +70,16 @@ enum AlarmClip {
             }
             let temporary = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).m4a")
             defer { try? FileManager.default.removeItem(at: temporary) }
-            export.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: seconds, preferredTimescale: 44100))
+            export.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: scanSeconds + seconds, preferredTimescale: 44100))
             var stage = "export"
             do {
                 try await export.export(to: temporary, as: .m4a)
+                try Task.checkCancellation()
                 stage = "convert"
                 try convert(temporary, to: destination)
                 return
+            } catch is CancellationError {
+                throw CancellationError()
             } catch Failure.quiet {
                 throw Failure.quiet
             } catch {
@@ -71,23 +91,47 @@ enum AlarmClip {
         throw Failure.unplayable
     }
 
+    // Find a quarter second of above-threshold samples within one second
+    // on either channel. A stray click far before the music must not set the start.
+    static func firstAudibleFrame(_ buffer: AVAudioPCMBuffer) -> Int? {
+        guard let channels = buffer.floatChannelData else { return nil }
+        let rate = Int(buffer.format.sampleRate)
+        var earliest: Int?
+        for channel in 0..<Int(buffer.format.channelCount) {
+            let samples = channels[channel]
+            var start = 0
+            var audible = 0
+            for end in 0..<Int(buffer.frameLength) {
+                if abs(samples[end]) > 0.015 { audible += 1 }
+                if end >= rate {
+                    if abs(samples[start]) > 0.015 { audible -= 1 }
+                    start += 1
+                }
+                if audible >= rate / 4 {
+                    while abs(samples[start]) <= 0.015 { start += 1 }
+                    if start < Int(scanSeconds * buffer.format.sampleRate) {
+                        earliest = min(earliest ?? start, start)
+                    }
+                    break
+                }
+            }
+        }
+        return earliest
+    }
+
     static func convert(_ url: URL, to destination: URL) throws {
         let input = try AVAudioFile(forReading: url)
         let format = input.processingFormat
-        guard (1...2).contains(format.channelCount), (8000...48000).contains(format.sampleRate),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(seconds * format.sampleRate))
+        let rate = format.sampleRate
+        guard (1...2).contains(format.channelCount), (8000...48000).contains(rate),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount((scanSeconds + 1) * rate))
         else { throw Failure.format }
         try input.read(into: buffer)
-        guard Double(buffer.frameLength) >= format.sampleRate, let channels = buffer.floatChannelData else { throw Failure.unplayable }
-        guard (0..<Int(format.channelCount)).contains(where: { channel in
-            // Ignore a click or a few peaks in an otherwise silent intro.
-            var audible = 0
-            for sample in UnsafeBufferPointer(start: channels[channel], count: Int(buffer.frameLength)) where abs(sample) > 0.015 {
-                audible += 1
-                if audible >= Int(format.sampleRate / 4) { return true }
-            }
-            return false
-        }) else { throw Failure.quiet }
+        guard Double(buffer.frameLength) >= rate else { throw Failure.unplayable }
+        guard let onset = firstAudibleFrame(buffer) else { throw Failure.quiet }
+        input.framePosition = AVAudioFramePosition(onset)
+        try input.read(into: buffer, frameCount: AVAudioFrameCount(seconds * rate))
+        guard Double(buffer.frameLength) >= rate else { throw Failure.unplayable }
 
         let wav = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).wav")
         defer { try? FileManager.default.removeItem(at: wav) }
@@ -105,44 +149,54 @@ enum AlarmClip {
     }
 }
 
-// Stream the same intro directly from the library without installing an alarm file.
+// Audition the same WAV the alarm would install, without touching a scheduled file.
 @MainActor
-final class SongPreview: ObservableObject {
+final class SongPreview: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var active: UInt64?
-    private var player: AVPlayer?
-    private var observation: NSKeyValueObservation?
+    @Published private(set) var failed: Set<UInt64> = []
+    private var player: AVAudioPlayer?
+    @Published private(set) var preparation: Task<Void, Never>?
 
+    @available(iOS 18, macOS 15, *)
     func toggle(id: UInt64, url: URL) {
         let wasPlaying = active == id
         stop()
         guard !wasPlaying else { return }
-
-        let item = AVPlayerItem(url: url)
-        item.forwardPlaybackEndTime = CMTime(seconds: AlarmClip.seconds, preferredTimescale: 44100)
-        let next = AVPlayer(playerItem: item)
-        player = next
         active = id
-        next.play()
-        // End, interruption or failure. A late callback must never stop a newer preview.
-        observation = next.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] source, _ in
-            Task { @MainActor in
-                guard let self, self.player === source else { return }
-                if source.timeControlStatus == .playing {
-                    AlarmClip.log.notice("Library preview playing")
-                } else if source.timeControlStatus == .paused {
-                    if let error = source.currentItem?.error ?? source.error {
-                        AlarmClip.log.error("Library preview failed, code \((error as NSError).code)")
-                    }
-                    self.stop()
-                }
+        preparation = Task { [weak self] in
+            do {
+                let data = try await AlarmClip.previewData(from: url)
+                guard !Task.isCancelled, let self else { return }
+                let next = try AVAudioPlayer(data: data)
+                next.delegate = self
+                player = next
+                guard next.play() else { throw AlarmClip.Failure.unplayable }
+                preparation = nil
+            } catch {
+                guard !Task.isCancelled, let self else { return }
+                AlarmClip.log.error("Library preview failed, code \((error as NSError).code)")
+                failed.insert(id)
+                stop()
             }
         }
     }
 
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in
+            guard self.player === player else { return }
+            if !flag, let active { failed.insert(active) }
+            stop()
+        }
+    }
+
+    nonisolated func audioPlayerDecodeErrorDidOccur(_ player: AVAudioPlayer, error: Error?) {
+        audioPlayerDidFinishPlaying(player, successfully: false)
+    }
+
     func stop() {
-        if active != nil { AlarmClip.log.notice("Library preview stopped") }
-        observation = nil
-        player?.pause()
+        preparation?.cancel()
+        preparation = nil
+        player?.stop()
         player = nil
         active = nil
     }
