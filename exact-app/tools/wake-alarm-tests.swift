@@ -428,15 +428,55 @@ let utc = tz("UTC")
                 let replacement = AlarmSong(id: 2, title: "Deepest Darkness")
                 // The asset can disappear between the library query and the tap.
                 let missing = directory.appending(path: "removed.m4a")
+                let local = LibrarySong(song: replacement, artist: "Studio", url: source)
+                let other = LibrarySong(song: choice, artist: "Ensemble", url: url)
+                let invalid = (10...22).map {
+                    LibrarySong(song: AlarmSong(id: UInt64($0), title: "Missing"), artist: "Studio", url: missing)
+                }
+                let library = invalid + [other, local]
+                let results = SongResults()
+                func visible(_ search: String) async -> [UInt64] {
+                    await results.scan(library, search: search)
+                    return results.visible(for: search, excluding: preview.failed).map(\.id)
+                }
+                check(!results.complete && results.visible(for: "", excluding: []).isEmpty,
+                      "unchecked songs stay hidden while loading")
+                let cancelled = Task { await results.scan(library, search: "Studio") }
+                cancelled.cancel()
+                await cancelled.value
+                check(results.query == nil && !results.complete, "cancelled search publishes no results")
+                let browse = await visible("")
+                check(browse == [other.id, local.id], "skip multiple invalid batches and preserve library order")
+                let title = await visible(local.song.title.lowercased())
+                let artist = await visible("studio")
+                check(title == [local.id] && artist == title, "only eligible title and artist matches appear")
+                let data = try await AlarmClip.previewData(from: local.url)
+                let player = try AVAudioPlayer(data: data)
+                check(player.duration > 0, "the local result produces a decodable preview")
+                let empty = SongResults()
+                await empty.scan(invalid, search: "")
+                check(empty.complete && empty.visible(for: "", excluding: []).isEmpty,
+                      "an entirely invalid library finishes loading")
                 preview.toggle(id: replacement.id, url: missing)
                 await preview.preparation?.value
                 check(preview.active == nil && preview.failed == [replacement.id],
                       "a missing preview marks only the failed row and clears playback")
+                check(results.visible(for: "studio", excluding: preview.failed).isEmpty,
+                      "a failed preview disappears from the current search")
+                let cleared = await visible("")
+                let again = await visible("Studio")
+                check(cleared == [other.id] && again.isEmpty && results.complete,
+                      "clearing or changing search cannot restore a preview failure")
+                let reopened = SongResults()
+                await reopened.scan(library, search: "Studio")
+                let restored = reopened.visible(for: "Studio", excluding: SongPreview().failed)
+                check(restored.map(\.id) == [local.id], "a new picker rechecks the local song")
                 let unavailable = await AlarmClip.prepare(replacement, from: missing, in: directory)
                 check(unavailable.id == replacement.id && unavailable.title == replacement.title &&
                       unavailable.failure != nil && unavailable.available(hasItem: false, hasClip: false) == nil,
                       "inaccessible replacement keeps the tapped song and falls back to a tone")
-                let selected = await AlarmClip.prepare(replacement, from: source, in: directory)
+                guard let tapped = restored.first else { throw AlarmClip.Failure.unplayable }
+                let selected = await AlarmClip.prepare(tapped.song, from: tapped.url, in: directory)
                 check(selected == replacement, "replacement keeps its own title and has no export error")
                 let exported = try AVAudioFile(forReading: directory.appending(path: selected.filename))
                 check(exported.length > 0 && exported.length <= 25 * 44100, "replacement installs a bounded WAV")

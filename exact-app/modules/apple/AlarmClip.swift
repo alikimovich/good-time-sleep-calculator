@@ -199,6 +199,9 @@ final class SongPreview: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 player = next
                 guard next.play() else { throw AlarmClip.Failure.unplayable }
                 preparation = nil
+            } catch is CancellationError {
+                // A cancelled task may already have been replaced by a new preview.
+                if !Task.isCancelled { self?.stop() }
             } catch {
                 guard !Task.isCancelled, let self else { return }
                 AlarmClip.log.error("Library preview failed, code \((error as NSError).code)")
@@ -227,5 +230,76 @@ final class SongPreview: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player?.stop()
         player = nil
         active = nil
+    }
+}
+
+struct LibrarySong: Identifiable, Sendable {
+    let song: AlarmSong
+    let artist: String
+    let url: URL
+    var id: UInt64 { song.id }
+
+    func matches(_ query: String) -> Bool {
+        query.isEmpty || song.title.localizedStandardContains(query) || artist.localizedStandardContains(query)
+    }
+
+    static func matching(_ songs: [LibrarySong], query: String) async -> [LibrarySong] {
+        guard !query.isEmpty else { return songs }
+        var matches: [LibrarySong] = []
+        for entry in songs {
+            if Task.isCancelled { break }
+            if entry.matches(query) { matches.append(entry) }
+        }
+        return matches
+    }
+}
+
+// One cache per sheet. The lazy stack's loading indicator drives the scan,
+// so rejected candidates never need a row to trigger the next batch.
+@MainActor
+final class SongResults: ObservableObject {
+    private var checked: [UInt64: Bool] = [:]
+    private var remaining: ArraySlice<LibrarySong> = []
+    @Published private(set) var query: String?
+    @Published private(set) var complete = false
+    @Published private var accepted: [LibrarySong] = []
+
+    func visible(for search: String, excluding failed: Set<UInt64>) -> [LibrarySong] {
+        guard query == search else { return [] }
+        return failed.isEmpty ? accepted : accepted.filter { !failed.contains($0.id) }
+    }
+
+    func scan(_ songs: [LibrarySong], search: String) async {
+        guard !Task.isCancelled else { return }
+        if query != search {
+            let matches = await LibrarySong.matching(songs, query: search)
+            guard !Task.isCancelled else { return }
+            remaining = matches[...]
+            accepted = []
+            complete = false
+            query = search
+        }
+        while !remaining.isEmpty {
+            guard !Task.isCancelled else { return }
+            let batch = remaining.prefix(6)
+            let unknown = batch.filter { checked[$0.id] == nil }
+            await withTaskGroup(of: (UInt64, Bool).self) { group in
+                for entry in unknown {
+                    group.addTask {
+                        let valid = (try? await AlarmClip.validate(AVURLAsset(url: entry.url))) != nil
+                        return (entry.id, valid)
+                    }
+                }
+                for await (id, valid) in group where !Task.isCancelled {
+                    checked[id] = valid
+                }
+            }
+            guard !Task.isCancelled else { return }
+            remaining.removeFirst(batch.count)
+            let valid = batch.filter { checked[$0.id] == true }
+            if !valid.isEmpty { accepted.append(contentsOf: valid) }
+            await Task.yield()
+        }
+        if !Task.isCancelled { complete = true }
     }
 }
