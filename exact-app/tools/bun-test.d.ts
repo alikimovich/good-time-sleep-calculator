@@ -4,6 +4,8 @@ declare module 'bun:test' {
   interface Matchers {
     toBe(expected: unknown): void;
     toEqual(expected: unknown): void;
+    toContain(expected: string): void;
+    toHaveProperty(key: string): void;
     toMatch(expected: string | RegExp): void;
     toThrow(expected?: string | RegExp): void;
     readonly not: Matchers;

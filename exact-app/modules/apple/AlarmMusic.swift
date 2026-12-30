@@ -5,12 +5,7 @@ import OSLog
 import SwiftUI
 import UIKit
 
-private struct LibrarySong: Identifiable, Sendable {
-    let song: AlarmSong
-    let artist: String
-    let url: URL
-    var id: UInt64 { song.id }
-
+private extension LibrarySong {
     init?(_ item: MPMediaItem) {
         let asset = item.assetURL
         guard AlarmSong.playable(assetURL: asset, hasProtectedAsset: item.hasProtectedAsset,
@@ -35,14 +30,15 @@ private struct LibrarySong: Identifiable, Sendable {
 }
 
 struct SongLabels {
-    let title, search, close, preview, stop, unavailable: String
+    let title, search, close, preview, stop, empty, noMatches: String
 
     init(_ request: [String: Any]) {
         title = request["pickerTitle"] as? String ?? ""
         search = request["search"] as? String ?? ""
         close = request["close"] as? String ?? ""
         preview = request["preview"] as? String ?? ""
-        unavailable = request["unavailable"] as? String ?? ""
+        empty = request["empty"] as? String ?? ""
+        noMatches = request["noMatches"] as? String ?? ""
         stop = request["stop"] as? String ?? ""
     }
 }
@@ -72,15 +68,9 @@ private struct SongList: View {
     let choose: (LibrarySong?) -> Void
     @Environment(\.colorScheme) private var scheme
     @StateObject private var preview = SongPreview()
-    @State private var playable: [UInt64: Bool] = [:]
+    @StateObject private var results = SongResults()
     @State private var search = ""
     private var colors: SongColors { SongColors(scheme) }
-
-    private var results: [LibrarySong] {
-        search.isEmpty ? songs : songs.filter {
-            $0.song.title.localizedStandardContains(search) || $0.artist.localizedStandardContains(search)
-        }
-    }
 
     private func finish(_ song: LibrarySong?) {
         AlarmClip.log.notice("Picker finished with selection: \(song != nil)")
@@ -90,14 +80,10 @@ private struct SongList: View {
 
     private func row(_ entry: LibrarySong) -> some View {
         let playing = preview.active == entry.id
-        let checked = playable[entry.id]
-        let unavailable = checked == false || preview.failed.contains(entry.id)
         return Button { finish(entry) } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Text(verbatim: entry.song.title).font(.body.weight(.medium))
-                if unavailable {
-                    Text(verbatim: labels.unavailable).font(.subheadline).foregroundStyle(colors.text3)
-                } else if !entry.artist.isEmpty {
+                if !entry.artist.isEmpty {
                     Text(verbatim: entry.artist).font(.subheadline).foregroundStyle(colors.text3)
                 }
             }
@@ -109,38 +95,27 @@ private struct SongList: View {
             .contentShape(Rectangle())
         }
         .overlay(alignment: .trailing) {
-            if checked == nil {
-                ProgressView().padding(.trailing, 20)
-            } else if !unavailable {
-                Button {
-                    AlarmClip.log.notice("Picker preview requested, stopping: \(playing)")
-                    preview.toggle(id: entry.id, url: entry.url)
-                } label: {
-                    Group {
-                        if playing && preview.preparation != nil {
-                            ProgressView()
-                        } else {
-                            Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
-                                .font(.title).foregroundStyle(colors.accent)
-                        }
+            Button {
+                AlarmClip.log.notice("Picker preview requested, stopping: \(playing)")
+                preview.toggle(id: entry.id, url: entry.url)
+            } label: {
+                Group {
+                    if playing && preview.preparation != nil {
+                        ProgressView()
+                    } else {
+                        Image(systemName: playing ? "stop.circle.fill" : "play.circle.fill")
+                            .font(.title).foregroundStyle(colors.accent)
                     }
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .accessibilityLabel(Text("\(playing ? labels.stop : labels.preview) \(entry.song.title) \(entry.artist)"))
-                .padding(.trailing, 8)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
             }
-        }
-        .disabled(checked != true || unavailable)
-        .opacity(unavailable ? 0.65 : 1)
-        .task(id: entry.url) {
-            guard playable[entry.id] == nil else { return }
-            let valid = (try? await AlarmClip.validate(AVURLAsset(url: entry.url))) != nil
-            if !Task.isCancelled { playable[entry.id] = valid }
+            .accessibilityLabel(Text("\(playing ? labels.stop : labels.preview) \(entry.song.title) \(entry.artist)"))
+            .padding(.trailing, 8)
         }
     }
 
     var body: some View {
-        let matches = results
+        let matches = results.visible(for: search, excluding: preview.failed)
         VStack(alignment: .leading, spacing: 16) {
             Button { finish(nil) } label: {
                 Image(systemName: "xmark").font(.headline)
@@ -170,6 +145,14 @@ private struct SongList: View {
                             if entry.id != matches.first?.id { Divider().padding(.horizontal, 16) }
                             row(entry)
                         }
+                        if results.query != search || !results.complete {
+                            ProgressView().frame(maxWidth: .infinity).padding()
+                                .task(id: search) { await results.scan(songs, search: search) }
+                        } else if matches.isEmpty {
+                            Text(verbatim: search.isEmpty ? labels.empty : labels.noMatches)
+                                .foregroundStyle(colors.text3).padding()
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
                     }
                     .background(colors.card, in: RoundedRectangle(cornerRadius: 20))
                 }
@@ -182,7 +165,7 @@ private struct SongList: View {
         .buttonStyle(.plain)
         .tint(colors.accent)
         .onChange(of: search) {
-            if let active = preview.active, !matches.contains(where: { $0.id == active }) {
+            if let active = preview.active, !songs.contains(where: { $0.id == active && $0.matches(search) }) {
                 preview.stop()
             }
         }
