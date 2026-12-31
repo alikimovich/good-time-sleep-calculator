@@ -15,12 +15,21 @@ en-US, ru, es-ES, es-MX; the app and the simulator's language and region are the
 **Freshness.** Retake the set when a release changes what a shot shows, from the commit of the build the
 App Store version ships: check out that commit's `exact-app/` (`git checkout <commit> -- exact-app`), run the
 script, then restore (`git checkout HEAD -- exact-app`). `--settings-only` retakes only shot 3.
-The 1.1.1 set (LKM-969) is taken from build 20's commit `fd7235f`, whose Settings shows a “Choose a song” row:
-“Choose a song” (en-US), “Выбрать песню” (ru), “Elegir una canción” (es-ES and es-MX). The drive stops before
-the music library opens, so no library, real or synthetic, is in any shot. Later commits moved that choice into
-the Sound menu; a version with such a build needs the set retaken from its commit.
-After a retake, run `scripts/appstore-prepare --build <that build>` (1.1.1: `--build 20`) and confirm four
-screenshots per display type in each locale and that build in the read-back.
+
+**Verified for 1.1.1 (27), LKM-1040.** On 31 December 2026, Hephaestus ran
+`scripts/appstore-screenshots` without arguments at `b88e9e9`. The `exact-app/` tree and Exact pin
+(`bf61e9d`) match build 27's commit `774a5aaa269034b26a16f7f9bd99a6287a3a96ef`.
+The run produced all 32 PNGs. Compared with build 20, all 16 iPad images and the four iPhone
+Settings images changed. The other 12 iPhone images reproduced byte for byte.
+
+All 32 images passed dimension and visual checks. Each set uses the expected locale, and every
+iPad status bar shows 31 December. Settings shows Sunrise and Preview in the local language.
+“Choose a song…” is inside Sound, with no separate row. No capture probe, overlay or music
+library is visible.
+
+Verify the set from the repository root with
+`shasum -a 256 fastlane/screenshots/*/*.png | LC_ALL=C sort | shasum -a 256`.
+The expected digest is `f0412b1a042148db3c1494bbbe9688ab6b66014aad05d4a1bba3bf50a4f8c430`.
 
 How they are made, so nothing in them claims more than the app does:
 
