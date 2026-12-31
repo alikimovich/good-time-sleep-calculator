@@ -15,12 +15,16 @@ en-US, ru, es-ES, es-MX; the app and the simulator's language and region are the
 **Freshness.** Retake the set when a release changes what a shot shows, from the commit of the build the
 App Store version ships: check out that commit's `exact-app/` (`git checkout <commit> -- exact-app`), run the
 script, then restore (`git checkout HEAD -- exact-app`). `--settings-only` retakes only shot 3.
-The 1.1.1 set (LKM-969) is taken from build 20's commit `fd7235f`, whose Settings shows a “Choose a song” row:
-“Choose a song” (en-US), “Выбрать песню” (ru), “Elegir una canción” (es-ES and es-MX). The drive stops before
-the music library opens, so no library, real or synthetic, is in any shot. Later commits moved that choice into
-the Sound menu; a version with such a build needs the set retaken from its commit.
-After a retake, run `scripts/appstore-prepare --build <that build>` (1.1.1: `--build 20`) and confirm four
-screenshots per display type in each locale and that build in the read-back.
+
+**Pending recapture for 1.1.1 (27), LKM-1040.** The checked-in images are still from build 20
+(`fd7235f`, LKM-969). Do not upload them for build 27. Shot 3 shows a separate song row that was removed.
+
+Run `scripts/appstore-screenshots` without arguments from the build 27 app tree
+(`774a5aaa269034b26a16f7f9bd99a6287a3a96ef`, Exact `bf61e9d`) with both GT Shots devices shut down.
+Inspect all 32 native captures for matching locale, consistent iPad date, and no probe or overlays.
+Settings should show the localized Sunrise selection and preview button. “Choose a song…” is inside
+Sound. Keep the menu closed and the music library out of the shots. Replace this warning with the
+verified capture details before handing off to Hephaestus for upload.
 
 How they are made, so nothing in them claims more than the app does:
 

@@ -26,7 +26,15 @@ done
 
 # Publish only after every requested capture succeeds.
 OUT="$(mktemp -d "$ROOT/.shots.XXXXXX")"
-trap 'rm -rf "$OUT"' EXIT
+iphone=""
+ipad=""
+cleanup() {
+  for id in "$iphone" "$ipad"; do
+    if [[ -n "$id" ]]; then xcrun simctl shutdown "$id" || true; fi
+  done
+  rm -rf "$OUT"
+}
+trap cleanup EXIT
 export CARGO_TARGET_DIR="$IOS_TARGET_DIR"
 EPOCH="${GT_SHOTS_EPOCH:-2026-11-23T22:47:00Z}"
 TIME_ZONE="${GT_SHOTS_TIME_ZONE:-UTC}"
@@ -34,10 +42,16 @@ TIME_ZONE="${GT_SHOTS_TIME_ZONE:-UTC}"
 # udid <name> <device type>: the simulator, created if missing, booted.
 udid() {
   local id
-  id="$(xcrun simctl list devices -j | jq -r --arg n "$1" '[.devices[][] | select(.name == $n and .isAvailable)][0].udid // empty')" || exit 1
+  # Locale changes reboot the device. Leave already-running devices alone.
+  id="$(xcrun simctl list devices -j | jq -r --arg n "$1" --arg r "$RUNTIME" --arg t "$2" '
+    [.devices | to_entries[] | .key as $runtime | .value[] | select(.name == $n) | {runtime: $runtime, device: .}]
+    | if length == 0 then empty
+      elif length == 1 and .[0].runtime == $r and .[0].device.deviceTypeIdentifier == $t
+        and .[0].device.isAvailable and .[0].device.state == "Shutdown" then .[0].device.udid
+      else error($n + " must be a unique, available, shut down device of the requested type and runtime")
+      end')" || exit 1
   [[ -n "$id" ]] || id="$(xcrun simctl create "$1" "$2" "$RUNTIME")" || exit 1
-  xcrun simctl boot "$id" 2>/dev/null || true
-  xcrun simctl bootstatus "$id" -b >/dev/null || exit 1
+  xcrun simctl boot "$id" || exit 1
   echo "$id"
 }
 
@@ -74,7 +88,7 @@ shoot() { # shoot <udid> <sim name> <prefix> <locale> <pixels a point>
   drive+=("tap intro-continue" "clock data" "clock +400" "clock settle")
   if (( ! settings_only )); then drive+=("screenshot $dir/$prefix-2-wakeup.png display"); fi
   drive+=("tap wakeup-settings" "clock settle" "type settings-alarm-sound sunrise" "clock data" "clock settle"
-    "layout settings-alarm-song" "screenshot $dir/$prefix-3-settings.png display")
+    "layout settings-alarm-preview" "screenshot $dir/$prefix-3-settings.png display")
   if (( ! settings_only )); then
     drive+=(back "clock settle" "tap tab-bedtime" "clock data" "tap bedtime-alarm" "clock +500" "clock data"
       "clock +400" "clock settle" "screenshot $dir/$prefix-4-bedtime-alarm.png display")
@@ -87,6 +101,8 @@ shoot() { # shoot <udid> <sim name> <prefix> <locale> <pixels a point>
 
 iphone="$(udid "GT Shots iPhone 69" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max)"
 ipad="$(udid "GT Shots iPad 13" com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB)"
+xcrun simctl bootstatus "$iphone" -b >/dev/null
+xcrun simctl bootstatus "$ipad" -b >/dev/null
 for locale in "${locales[@]}"; do
   shoot "$iphone" "GT Shots iPhone 69" iphone69 "$locale" 3
   shoot "$ipad" "GT Shots iPad 13" ipad13 "$locale" 2
