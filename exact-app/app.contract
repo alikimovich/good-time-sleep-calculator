@@ -463,7 +463,7 @@ component AlarmStatus
     settings: action
     prefix: string
   view
-    column
+    column testId=`${prefix}-alarm-status`
       if not alarm.available or alarm.scheduled or alarm.auth == "denied" or error or alarm.showError
         column gap=8 padding=16 margin="16px 16px 0px" background-color="gt.card" border-radius=20
           testId=`${prefix}-alarm-card`

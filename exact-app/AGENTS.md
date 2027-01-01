@@ -156,8 +156,10 @@ set" in that footer too. Preview is the section's own `button` row (LKM-714), no
 grouped list's button row it is UIKit's standard cell, its title on the cell's margin with Sound's label, its whole
 row the hit area, its text `AccentColor`. A native `button` inside a custom `row` adds UIButton's content inset, and
 its text started 12 points further in (iPhone 17 Pro: Sound at 33, Preview at 45; now both 33, also at
-accessibility-extra-large). Views: `../docs/screenshots/LKM-714/`. Leaving Settings (`back`, `follow`, a tab) stops a preview still playing. The Contract tests only
-see the no-alarms answer; the available path (picker, Preview, the sound kept across a relaunch, an alarm set with it)
+accessibility-extra-large). Views: `../docs/screenshots/LKM-714/`. Leaving Settings (`back`, `follow`, a tab) stops a preview still playing. The shared Contract suite sees the no-alarms answer.
+On iOS, `scripts/check` also runs `tools/idle-alarm.test.contract` with
+`SIMCTL_CHILD_GoodTimeAlarmFixture=authorized` for that launch. It checks both tabs for zero idle status height,
+the alarm buttons and the Wake Up footer. Separately, the available path (picker, Preview, the sound kept across a relaunch, an alarm set with it)
 is checked on the simulator with `GoodTimeAlarmFixture authorized`:
 `"tap intro-continue" "tap wakeup-settings" "type settings-alarm-sound chime" "tap settings-alarm-preview" "back" "tap wake-5-alarm" "clock +500" "tree"`.
 
@@ -165,7 +167,7 @@ is checked on the simulator with `GoodTimeAlarmFixture authorized`:
 App ID (`<app id>.widgets`) and App Store profile. `@exact/alarms` always adds one, which is why the app does not
 use that package. Adding snooze later means registering that App ID and profile first.
 
-**Under the agent** nothing reaches AlarmKit. The launch default `GoodTimeAlarmFixture` picks the fixture:
+**Under the agent** nothing reaches AlarmKit. The launch environment variable `GoodTimeAlarmFixture` takes precedence over the same launch default:
 unset means `unsupported` (as the web and macOS are, so `app.test.contract` passes on every host), and the others
 are `prompt`, `prompt-deny`, `denied`, `authorized` and `failing`. `system` drives the real AlarmKit path on a
 **simulator** only. Never schedule a test alarm on a personal phone.
