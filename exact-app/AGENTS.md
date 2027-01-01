@@ -147,8 +147,8 @@ an empty library, revoked access and a locked-screen ring. The pinned Exact buil
 grant. The app's bunfig preloads tools/music-purpose.mjs to add localized NSAppleMusicUsageDescription through
 the builder's purpose table. Recheck that hook when moving exact.pin.
 
-**Where it shows (LKM-698).** The result screens keep the per-time alarm buttons (and Bed Time's, in its subtitle). With
-nothing to report they show only the one-line hint "Tap an alarm button…"; the card (`AlarmStatus`) appears only for a
+**Where it shows (LKM-698).** The result screens keep the per-time alarm buttons (and Bed Time's, in its subtitle).
+When idle, the alarm status takes no space. The card (`AlarmStatus`) appears only for a
 scheduled alarm (when, its sound, Cancel), denied permission, a failure, or no alarms on this device. Settings' Alarm
 section has the picker, Preview (when a tone is chosen) and a footer saying alarms are set from the time buttons;
 where there are no alarms it says only that. A sound change that fails to re-set a scheduled alarm puts "could not be

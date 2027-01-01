@@ -27,7 +27,6 @@
   "alarm.scheduled": "Alarma puesta para {date}",
   "alarm.owned": "Es una alarma de Good Time: apágala desde el aviso o aquí. No se añade a la app Reloj.",
   "alarm.cancel": "Cancelar alarma",
-  "alarm.hint": "Toca un botón de alarma para poner una alarma.",
   "alarm.denied": "Las alarmas están desactivadas para Good Time. Actívalas en Ajustes para poner una alarma.",
   "alarm.open_settings": "Abrir Ajustes",
   "alarm.failed": "No se pudo poner la alarma. Inténtalo de nuevo.",
