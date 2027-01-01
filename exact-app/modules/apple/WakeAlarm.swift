@@ -36,13 +36,18 @@ final class GoodTimeModule: ExactModule {
     private func alarm() -> WakeAlarmController {
         if let controller { return controller }
         let made: WakeAlarmController
-        if context.agent && UserDefaults.standard.string(forKey: "GoodTimeAlarmFixture") == "system" {
-            // A simulator drive of the real AlarmKit path (never a phone's): its own record.
-            made = WakeAlarmController(backend: Self.system(), store: DefaultsWakeAlarmStore(key: "goodtime.wakeAlarm.agent"))
-            watch()
-        } else if context.agent {
-            let fixture = FixtureWakeAlarmBackend.named(UserDefaults.standard.string(forKey: "GoodTimeAlarmFixture"))
-            made = WakeAlarmController(backend: fixture, store: MemoryWakeAlarmStore())
+        if context.agent {
+            // A simulator test can select a fixture for one launch without changing shared defaults.
+            let fixtureName = ProcessInfo.processInfo.environment["GoodTimeAlarmFixture"]
+                ?? UserDefaults.standard.string(forKey: "GoodTimeAlarmFixture")
+            if fixtureName == "system" {
+                // A simulator drive of the real AlarmKit path (never a phone's): its own record.
+                made = WakeAlarmController(backend: Self.system(), store: DefaultsWakeAlarmStore(key: "goodtime.wakeAlarm.agent"))
+                watch()
+            } else {
+                let fixture = FixtureWakeAlarmBackend.named(fixtureName)
+                made = WakeAlarmController(backend: fixture, store: MemoryWakeAlarmStore())
+            }
         } else {
             made = WakeAlarmController(backend: Self.system(), store: DefaultsWakeAlarmStore(key: "goodtime.wakeAlarm"))
             watch()

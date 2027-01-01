@@ -169,6 +169,7 @@ test "where there are no alarms, both tabs say so and offer no alarm button"
   tap "intro-continue"
   clock data
   expect tree has "wakeup-alarm-unsupported"
+  expect tree has "wakeup-footer"
   expect text "wakeup-alarm-unsupported" == "Wake-up alarms need iOS 26 or later on iPhone or iPad. Set this time in the Clock app instead."
   expect tree missing "wake-5-alarm"
   expect tree missing "wakeup-alarm-scheduled"
@@ -177,6 +178,7 @@ test "where there are no alarms, both tabs say so and offer no alarm button"
   tap "tab-bedtime"
   clock data
   expect tree has "bedtime-alarm-unsupported"
+  expect tree missing "bedtime-alarm-scheduled"
   expect tree missing "bedtime-alarm"
   // LKM-724: the picker is in the subtitle, where the time was; the old control row is gone.
   expect tree has "bedtime-header-lead"
@@ -185,8 +187,6 @@ test "where there are no alarms, both tabs say so and offer no alarm button"
   expect tree missing "bedtime-wake-label"
   expect tree missing "bedtime-alarm-sound"
   expect sound missing "assets/sounds/alarm-chime.wav"
-  expect tree missing "wakeup-alarm-hint"
-  expect tree missing "bedtime-alarm-hint"
 
 // LKM-698: the alarm's sound is chosen in Settings, not on the result screens. Where there are no
 // alarms, Settings' Alarm section says so and offers no sound to pick.

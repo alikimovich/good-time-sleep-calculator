@@ -1,0 +1,22 @@
+epoch "2026-03-15T22:00:00Z"
+time-zone "UTC"
+locale "en-US"
+
+// Only native layout can catch leftover padding when AlarmKit is available.
+test "authorized idle alarms take zero height on Wake Up and Bed Time"
+  tap "intro-continue"
+  clock data
+  clock settle
+  expect tree has "wake-3-alarm"
+  expect tree has "wake-4-alarm"
+  expect tree has "wake-5-alarm"
+  expect tree has "wake-6-alarm"
+  expect tree missing "wakeup-alarm-hint"
+  expect layout "wakeup-alarm-status" height == 0
+  expect text "wakeup-footer" == "A good night consists of 5-6 complete sleep cycles. It takes an average human about 15 minutes to fall asleep"
+  tap "tab-bedtime"
+  clock data
+  clock settle
+  expect tree has "bedtime-alarm"
+  expect tree missing "bedtime-alarm-hint"
+  expect layout "bedtime-alarm-status" height == 0

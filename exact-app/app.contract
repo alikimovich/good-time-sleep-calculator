@@ -453,7 +453,7 @@ component Times
 
 // The wake-up alarm's state, on both tabs: where it is set and for when (the system's answer), or
 // why it is not. It says plainly that the alarm is Good Time's, not the Clock app's. The sound is
-// chosen in Settings (LKM-698); with nothing to report, only a one-line hint stays here.
+// chosen in Settings (LKM-698); when idle, the column takes no space.
 component AlarmStatus
   props
     alarm: AlarmView
@@ -463,10 +463,7 @@ component AlarmStatus
     settings: action
     prefix: string
   view
-    column
-      if alarm.available and not alarm.scheduled and alarm.auth != "denied"
-        text t("alarm.hint") font-size="0.8125rem" color="gt.text3" padding="8px 16px 0px"
-          testId=`${prefix}-alarm-hint`
+    column testId=`${prefix}-alarm-status`
       if not alarm.available or alarm.scheduled or alarm.auth == "denied" or error or alarm.showError
         column gap=8 padding=16 margin="16px 16px 0px" background-color="gt.card" border-radius=20
           testId=`${prefix}-alarm-card`

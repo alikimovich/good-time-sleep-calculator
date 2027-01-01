@@ -102,6 +102,10 @@ if [[ "$ios" == "1" ]]; then
   echo "iOS simulator setup: $(since "$t") s"
   t=$(date +%s)
   EXACT_SIM="$udid" CARGO_TARGET_DIR="$IOS_TARGET_DIR" bun exact.mjs test ios
+  # The standard suite uses unsupported alarms, whose card hides idle layout regressions.
+  step "iOS: authorized alarms, idle layout on both tabs"
+  SIMCTL_CHILD_GoodTimeAlarmFixture=authorized EXACT_SIM="$udid" CARGO_TARGET_DIR="$IOS_TARGET_DIR" \
+    bun exact.mjs test ios tools/idle-alarm.test.contract
   echo "iOS: $(since "$t") s"
 else
   echo "==> iOS Simulator skipped (--web or GOOD_TIME_CHECK_IOS=0)"
